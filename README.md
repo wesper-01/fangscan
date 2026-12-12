@@ -56,6 +56,8 @@ The report also shows the attack step by step, the MITRE ATT&CK techniques it us
 
 PowerShell, VBScript and batch files aren't run. fangscan works out what they're hiding instead: joined or reversed strings, character codes, base64, gzip and simple keys, layer by layer. What it finds is marked `[decoded]` in the report.
 
+Office documents and PDF files are read, not opened. In Office files fangscan looks for macros (also the kind from before 1993, and ones whose text was removed), files hidden in the document, fields that start programs, and templates or objects fetched from the internet. Macros go through the same rules and decoding as scripts. In PDF files it looks for actions that start programs, hidden files, scripts that use known holes in PDF readers, and addresses, also where these are packed inside other objects. Macros are normal in many companies, so they only count for what they do.
+
 Programs aren't run either. fangscan knows one by its contents, so an `.exe` renamed to `.dat` or `.pdf` is checked too:
 
 - Windows checks the signature, without going online. A program signed by someone Windows trusts isn't searched any further. One that was changed after signing is flagged.
@@ -63,9 +65,9 @@ Programs aren't run either. fangscan knows one by its contents, so an `.exe` ren
 - What a program keeps encrypted is opened where possible: words hidden with a one-byte key, whole programs hidden with a repeating key of up to 32 bytes, and base64, gzip or AES data whose key is in the program as well. Whatever comes out is checked the same way.
 - If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
 
-ZIP, RAR, 7z and disc image files (`.iso`, `.img`) are opened too, including ones inside each other, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
+ZIP, RAR, 7z, CAB, disc image (`.iso`, `.img`) and virtual disk files (`.vhd`, `.vhdx` with NTFS, FAT or exFAT) are opened too, including ones inside each other, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
 
-For a password-protected archive, fangscan tries passwords that malware often uses, and words from its name and from text files in it. If none fits and there is a program or script inside, or even the names of the files are locked, the archive is flagged as suspicious. If you know the password, enter it on the file's page in the app; it is used for that one check and not saved. On the command line, put it in the `FANGSCAN_PASSWORD` environment variable.
+For a password-protected archive, fangscan tries passwords that malware often uses, and words from its name and from text files in it. If none fits and there is a program or script inside, or even the names of the files are locked, the archive is flagged as suspicious. Locked Office and PDF files work the same way. A locked PDF is only mentioned if you pick that very file, since banks and doctors send them every day. If you know the password, enter it on the file's page in the app; it is used for that one check and not saved. On the command line, put it in the `FANGSCAN_PASSWORD` environment variable.
 
 Archives split into several files are read as one, whichever part you pick, as long as the parts are in the same folder.
 
@@ -85,7 +87,7 @@ A script with a signature Windows trusts, such as the ones that come with Window
 ## Limits
 
 - It uses rules, not a virus signature database: it can flag safe installer scripts and unsigned tools and it can miss malware.
-- It opens `.zip`, `.rar`, `.7z` files and disc images, but not `.vhd` or `.cab`, not ZIP files packed with PPMd or other very rare methods, and not password-protected Office or PDF files. Files over 64 MB inside a ZIP or RAR, anything past the first 512 MB, and 7z files that unpack to more than 256 MB in one go only get name checks. If a part of a split archive is missing, files that reach into it aren't checked. Locked RAR 4 files were only tested with contents that aren't compressed, as today's WinRAR can't make them.
+- It opens `.zip`, `.rar`, `.7z` files, disc images, virtual disks and CABs, but not ZIP files packed with PPMd or other very rare methods, files that NTFS itself compressed or encrypted, or virtual disks that only hold the changes to another one. Files over 64 MB inside a ZIP or RAR, anything past the first 512 MB, and 7z files that unpack to more than 256 MB in one go only get name checks. If a part of a split archive is missing, files that reach into it aren't checked. Macros and PDF scripts are read but not run. Locks of Office 97 to 2003 (`.doc`, `.xls`, `.ppt`) can't be opened, but they don't cover macros, except in `.ppt`. Locked RAR 4 files were only tested with contents that aren't compressed, as today's WinRAR can't make them.
 - Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run. Ones that are packed, or encrypted with a key that isn't in the file, hide most of what they do, and malware signed with a stolen certificate passes.
 
 ## Command line

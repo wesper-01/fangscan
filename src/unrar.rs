@@ -5,9 +5,9 @@ const LETTERS: usize = 306;
 const LOW_DISTANCES: usize = 16;
 const LENGTHS: usize = 44;
 
-struct Bits<'a> {
-    data: &'a [u8],
-    at: usize,
+pub struct Bits<'a> {
+    pub data: &'a [u8],
+    pub at: usize,
 }
 
 impl Bits<'_> {
@@ -17,7 +17,7 @@ impl Bits<'_> {
         (byte(0) << 16 | byte(1) << 8 | byte(2)) >> (8 - self.at % 8) & 0xffff
     }
 
-    fn take(&mut self, count: usize) -> usize {
+    pub fn take(&mut self, count: usize) -> usize {
         let mut value = 0;
         let mut left = count;
         while left > 0 {
@@ -30,30 +30,30 @@ impl Bits<'_> {
     }
 }
 
-/// Codes of up to 15 bits, shorter ones first.
+/// Codes of up to 16 bits, shorter ones first.
 #[derive(Clone, Default)]
-struct Codes {
+pub struct Codes {
     /// For each length: where its codes end, as 16 bits, and how many symbols come before them.
-    ends: [usize; 16],
-    before: [usize; 16],
+    ends: [usize; 17],
+    before: [usize; 17],
     symbols: Vec<u16>,
     /// What the next 9 bits mean, if that is enough: (symbol, length).
     quick: Vec<(u16, u8)>,
 }
 
 impl Codes {
-    fn new(lengths: &[u8]) -> Codes {
-        let mut counts = [0; 16];
+    pub fn new(lengths: &[u8]) -> Codes {
+        let mut counts = [0; 17];
         lengths.iter().filter(|&&l| l > 0).for_each(|&l| counts[usize::from(l)] += 1);
         let mut codes = Codes::default();
         let (mut end, mut seen) = (0, 0);
-        for length in 1..16 {
+        for length in 1..17 {
             end += counts[length] << (16 - length);
             codes.ends[length] = end;
             codes.before[length] = seen;
             seen += counts[length];
         }
-        for length in 1..16 {
+        for length in 1..17 {
             codes.symbols.extend((0..lengths.len()).filter(|&s| usize::from(lengths[s]) == length).map(|s| s as u16));
         }
         codes.quick = (0..512).map(|start| codes.find(start << 7).filter(|f| f.1 <= 9).unwrap_or((0, 0))).collect();
@@ -61,12 +61,12 @@ impl Codes {
     }
 
     fn find(&self, bits: usize) -> Option<(u16, u8)> {
-        let length = (1..16).find(|&l| bits < self.ends[l])?;
+        let length = (1..17).find(|&l| bits < self.ends[l])?;
         let index = self.before[length] + ((bits - self.ends[length - 1]) >> (16 - length));
         Some((*self.symbols.get(index)?, length as u8))
     }
 
-    fn read(&self, b: &mut Bits) -> Option<usize> {
+    pub fn read(&self, b: &mut Bits) -> Option<usize> {
         let bits = b.peek();
         let quick = *self.quick.get(bits >> 7)?;
         let (symbol, length) = if quick.1 > 0 { quick } else { self.find(bits)? };

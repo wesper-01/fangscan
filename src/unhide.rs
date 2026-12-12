@@ -749,7 +749,7 @@ fn arithmetic(tokens: &[T]) -> Option<i64> {
 
 // ---------- decoding ----------
 
-fn from_base64(s: &str) -> Option<Vec<u8>> {
+pub fn from_base64(s: &str) -> Option<Vec<u8>> {
     let s = s.trim_end_matches('=');
     if s.len() % 4 == 1 {
         return None;
@@ -810,6 +810,11 @@ pub fn inflate(data: &[u8], max: usize) -> Option<Vec<u8>> {
 
 /// `far`: Deflate64, which Windows uses for ZIP files over 2 GB. It knows longer copies, from further back.
 pub fn inflate_as(data: &[u8], max: usize, far: bool) -> Option<Vec<u8>> {
+    inflate_after(Vec::new(), data, max, far)
+}
+
+/// The same, but adds to `out`, which the data can copy from. `max` is for both together.
+pub fn inflate_after(mut out: Vec<u8>, data: &[u8], max: usize, far: bool) -> Option<Vec<u8>> {
     struct Bits<'a>(&'a [u8], usize);
     impl Bits<'_> {
         fn take(&mut self, n: usize) -> Option<usize> {
@@ -846,7 +851,6 @@ pub fn inflate_as(data: &[u8], max: usize, far: bool) -> Option<Vec<u8>> {
         (31, 2), (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4), (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
     ];
     let mut bits = Bits(data, 0);
-    let mut out: Vec<u8> = Vec::new();
     loop {
         let last = bits.take(1)? == 1;
         let (literals, distances) = match bits.take(2)? {

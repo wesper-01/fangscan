@@ -3,11 +3,19 @@
 
 use crate::archive::{Source, clean, piece};
 
+/// Instead of a place: nothing was ever written there, so it reads as zeros.
+pub const ZEROS: u64 = u64::MAX;
+
+#[derive(Default)]
 pub struct File {
     pub name: String,
     pub size: u64,
-    /// Where its contents are in the image.
+    /// Where its contents are in the image: (place, size).
     pub parts: Vec<(u64, u64)>,
+    /// Or the contents themselves, if they can't be read from one place.
+    pub here: Option<Vec<u8>>,
+    /// Kept in a way that fangscan can't read.
+    pub unreadable: bool,
 }
 
 const SECTOR: u64 = 2048;
@@ -91,7 +99,7 @@ fn read_iso(source: &mut Source) -> Option<Vec<File>> {
                         last.parts.push((start * SECTOR, size));
                     }
                 } else {
-                    files.push(File { name, size, parts: vec![(start * SECTOR, size)] });
+                    files.push(File { name, size, parts: vec![(start * SECTOR, size)], ..File::default() });
                 }
                 more = record[25] & 0x80 != 0;
             }
@@ -196,7 +204,7 @@ fn read_udf(source: &mut Source) -> Option<Vec<File>> {
                     Body::Parts(parts) => parts,
                     Body::Here(bytes) => vec![(place, bytes.len() as u64)],
                 };
-                files.push(File { name, size, parts });
+                files.push(File { name, size, parts, ..File::default() });
             }
         }
     }

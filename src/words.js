@@ -30,7 +30,7 @@ const tail = (s, n) => s.length > n ? "…" + s.slice(s.length - n + 1) : s;
 const SIGNS = [
   [["T1486", "T1490"], "Can lock your files or delete their backups, like ransomware"],
   [["T1041", "T1567"], "Sends private data to someone else"],
-  [["T1555", "T1528", "T1003"], "Goes after saved passwords and logins"],
+  [["T1555", "T1528", "T1003", "T1187"], "Goes after saved passwords and logins"],
   [["T1056"], "Can record what you type"],
   [["T1113", "T1115", "T1125"], "Can watch your screen, camera or clipboard"],
   [["T1005"], "Looks for private files, such as crypto wallets"],
@@ -39,13 +39,13 @@ const SIGNS = [
   [["T1553.002"], "Its signature is broken or can't be trusted"],
   [["T1055", "T1620"], "Hides inside other programs while it runs"],
   [["T1547", "T1053"], "Makes itself start again with Windows"],
-  [["T1105", "T1197"], "Downloads more files from the internet"],
+  [["T1105", "T1197", "T1221"], "Downloads more files from the internet"],
   [["T1027.013"], "Is locked with a password, and fangscan can't guess it"],
-  [["T1059", "T1218", "T1564"], "Runs commands on your PC"],
+  [["T1059", "T1218", "T1564", "T1559.002", "T1204", "T1203"], "Runs commands on your PC"],
   [["T1027", "T1140", "T1497.003"], "Hides what it really does"],
 ];
 // Findings without a technique that are clear enough to show as they are.
-const CLEAR = /^(on your list|contacts an address|blocked by|more archives|tries to unpack|the only file in|locked to keep|mentions tools|can't be unpacked)|\(your rule\)$/;
+const CLEAR = /^(on your list|contacts an address|blocked by|more archives|tries to unpack|the only file in|locked to keep|mentions tools|can't be unpacked|hidden in a document|hides macros|has a macro|has macros|script |fetches )|\(your rule\)$/;
 function signsOf(f) {
   const has = ids => f.techniques.some(t => ids.some(id => t === id || t.startsWith(id + ".")));
   const signs = isEvasive(f) ? ["Acts harmless when it thinks it's being checked"] : [];
@@ -64,7 +64,8 @@ function signsOf(f) {
 }
 const KINDS = {
   "Program": "exe dll scr com pif cpl msi", "Script, a small program in a text file": "js mjs cjs jse vbs vbe wsf hta ps1 psm1 bat cmd",
-  "Archive": "zip rar 7z 001", "Disc image": "iso img", "Web page": "html htm svg", "Shortcut": "lnk",
+  "Archive": "zip rar 7z 001 cab", "Disc image": "iso img", "Virtual disk": "vhd vhdx",
+  "PDF": "pdf", "Word document": "doc docx docm dot dotx dotm rtf", "Excel workbook": "xls xlsx xlsm xlsb xlt xltx xltm xla xlam", "PowerPoint presentation": "ppt pptx pptm pps ppsx ppsm pot potx potm", "Web page": "html htm svg", "Shortcut": "lnk",
 };
 function kindOfFile(f) {
   const ext = nameOf(f).split(".").pop().toLowerCase();
@@ -72,7 +73,8 @@ function kindOfFile(f) {
   return kind ? kind + " (." + ext + ")" : "." + ext + " file";
 }
 // What people call the archive a file is in.
-const archiveOf = f => ({ rar: "RAR", "7z": "7z file", iso: "disc image", img: "disc image" })[f.path.toLowerCase().replace(/\.001$/, "").split(".").pop()] || "ZIP";
+const archiveOf = f => ({ rar: "RAR", "7z": "7z file", iso: "disc image", img: "disc image", vhd: "virtual disk", vhdx: "virtual disk", cab: "CAB", pdf: "PDF", zip: "ZIP" })[f.path.toLowerCase().replace(/\.001$/, "").split(".").pop()] || (/\.(do[ct]|xl[sta]|p[po][tsa]|rtf)[xmb]?$/i.test(f.path) ? "document" : "ZIP");
+const inDocument = f => ["PDF", "document"].includes(archiveOf(f));
 const last = path => path.split(/[\\/]/).pop();
 const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 
@@ -81,7 +83,7 @@ const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 function psQuote(s) { return "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"; }
 function commandsFor(f) {
   const lines = [
-    ...(f.inside ? ["# This is about the whole " + archiveOf(f) + ": don't unpack it to check the file inside"] : []),
+    ...(f.inside ? ["# This is about the whole " + archiveOf(f) + ": don't open it to check the file inside"] : []),
     "$f = " + psQuote(f.path),
     "Get-FileHash -LiteralPath $f -Algorithm SHA256        # look the hash up on VirusTotal or MalwareBazaar",
     "Get-Content -LiteralPath $f -Stream Zone.Identifier   # download address, if it came from the internet",
@@ -146,7 +148,7 @@ function quarantineCommand(f) {
 
 function ifNotOpened(f) {
   const bad = verdictOf(f) === "malware" || isEvasive(f), steps = [];
-  steps.push([f.inside ? "Don't unpack the " + archiveOf(f) + "." : "Don't open it."]);
+  steps.push([f.inside ? "Don't " + (inDocument(f) ? "open" : "unpack") + " the " + archiveOf(f) + "." : "Don't open it."]);
   steps.push(["Could it be a false alarm? Ask yourself if you expected this file, if you know who made it, and if what fangscan found fits its job. "
     + "The commands at the end of Technical details show where it came from and who signed it."]);
   if (bad) steps.push([inApp ? "Not sure it's safe? Press Quarantine. It can't run there, and you can put it back later." : "Not sure it's safe? Quarantine it in the fangscan app, where you can put it back later. Without the app, use these commands:",

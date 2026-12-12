@@ -10,11 +10,13 @@ pub struct Source {
     files: Vec<File>,
     /// Where each file starts, and at the end where the last one stops.
     pub starts: Vec<u64>,
+    /// For a virtual disk: where its blocks are. Places are then those on the disk.
+    blocks: Option<crate::disk::Blocks>,
 }
 
 impl Source {
     pub fn open(paths: &[PathBuf]) -> Option<Source> {
-        let mut source = Source { files: Vec::new(), starts: vec![0] };
+        let mut source = Source { files: Vec::new(), starts: vec![0], blocks: None };
         for path in paths {
             let file = File::open(path).ok()?;
             source.starts.push(source.length() + file.metadata().ok()?.len());
@@ -24,7 +26,7 @@ impl Source {
     }
 
     pub fn length(&self) -> u64 {
-        *self.starts.last().unwrap()
+        self.blocks.as_ref().map_or(*self.starts.last().unwrap(), |b| b.length)
     }
 }
 
@@ -85,6 +87,10 @@ pub enum Kind {
     SevenZip,
     Rar,
     Disc,
+    Cab,
+    Disk,
+    /// A virtual disk that only holds the changes to another one.
+    HalfDisk,
 }
 
 /// What an archive really is: Windows and WinRAR go by the contents too, whatever the name says.
@@ -92,9 +98,19 @@ pub fn kind(file: &mut Source) -> Kind {
     if piece(file, 16 * 2048 + 1, 5).is_some_and(|d| [b"CD001", b"BEA01"].iter().any(|m| d == *m)) {
         return Kind::Disc;
     }
+    match crate::disk::blocks(file) {
+        Some(Ok(blocks)) => {
+            file.blocks = Some(blocks);
+            return Kind::Disk;
+        }
+        Some(Err(())) => return Kind::HalfDisk,
+        None => {}
+    }
     match piece(file, 0, 7).as_deref() {
         Some([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ..]) => Kind::SevenZip,
+        Some([b'M', b'S', b'C', b'F', ..]) => Kind::Cab,
         Some(b"Rar!\x1a\x07\x00" | b"Rar!\x1a\x07\x01") => Kind::Rar,
+        Some(start) if !start.starts_with(b"PK") && piece(file, 510, 2).as_deref() == Some(&[0x55, 0xaa]) => Kind::Disk,
         _ => Kind::Zip,
     }
 }
@@ -120,6 +136,11 @@ fn u64_at(d: &[u8], at: usize) -> Option<u64> {
 
 /// At most `size` bytes from position `at`.
 pub fn piece(source: &mut Source, mut at: u64, size: u64) -> Option<Vec<u8>> {
+    if let Some(blocks) = source.blocks.take() {
+        let data = disk_piece(source, &blocks, at, size.min(blocks.length.saturating_sub(at)));
+        source.blocks = Some(blocks);
+        return data;
+    }
     let mut data = Vec::new();
     while (data.len() as u64) < size && at < source.length() {
         let i = source.starts.partition_point(|&s| s <= at) - 1;
@@ -131,6 +152,22 @@ pub fn piece(source: &mut Source, mut at: u64, size: u64) -> Option<Vec<u8>> {
             break; // it has become shorter
         }
         at += read as u64;
+    }
+    Some(data)
+}
+
+fn disk_piece(source: &mut Source, blocks: &crate::disk::Blocks, mut at: u64, mut size: u64) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    while size > 0 {
+        let inside = at % blocks.size;
+        let part = size.min(blocks.size - inside);
+        match blocks.at.get((at / blocks.size) as usize) {
+            Some(&crate::disc::ZEROS) => data.resize(data.len() + part as usize, 0),
+            Some(&start) => data.extend(piece(source, start.checked_add(inside)?, part).filter(|d| d.len() as u64 == part)?),
+            None => break,
+        }
+        at += part;
+        size -= part;
     }
     Some(data)
 }

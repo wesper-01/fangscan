@@ -233,6 +233,39 @@ fn aes(mode: *const c_void, key: &[u8], start: &mut [u8], data: &[u8], encrypt: 
     ok.then_some(out)
 }
 
+#[derive(Clone, Copy)]
+pub enum Hash {
+    Md5,
+    Sha1,
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+pub fn hash(kind: Hash, data: &[u8]) -> Option<Vec<u8>> {
+    let (algorithm, size) = match kind {
+        Hash::Md5 => (0x21, 16),
+        Hash::Sha1 => (0x31, 20),
+        Hash::Sha256 => (0x41, 32),
+        Hash::Sha384 => (0x51, 48),
+        Hash::Sha512 => (0x61, 64),
+    };
+    let mut hash = vec![0; size];
+    // SAFETY: the pointers and lengths describe `data` and `hash`, and there is no key.
+    let status = unsafe { BCryptHash(algorithm as *const c_void, null(), 0, data.as_ptr(), u32::try_from(data.len()).ok()?, hash.as_mut_ptr(), size as u32) };
+    (status == 0).then_some(hash)
+}
+
+/// AES where every block stands for itself, as in Office 2007.
+pub fn aes_plain(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    aes(AES_ECB, key, &mut [], data, false, 0)
+}
+
+/// Locks instead of unlocking: part of how the newest PDFs make a key.
+pub fn aes_lock(key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    aes(AES_CBC, key, &mut start.to_vec(), data, true, 0)
+}
+
 pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     let mut hash = [0; 32];
     let size = u32::try_from(data.len()).ok()?;

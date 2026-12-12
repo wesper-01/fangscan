@@ -273,7 +273,7 @@ impl App {
             }
             s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
         }
-        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).env("FANGSCAN_PASSWORD", &job.password).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).env("FANGSCAN_PASSWORD", &job.password).envs(job.new.then_some(("FANGSCAN_NEW", "1"))).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
             Ok(child) => child,
             Err(_) => return self.state().running = None,
         };

@@ -34,6 +34,11 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  for(const n of ['+pieces.7z.003','+pieces.7z.002'])fs.copyFileSync(M+n+'.sample',W+n.slice(1));await wait(4000);await idle();check('parts of a split archive without the first are left alone',(await split()).length===0);
  fs.copyFileSync(M+'pieces.7z.001.sample',W+'pieces.7z.001');check('with the first one it is opened',await until(async()=>(await split()).some(h=>h.inside==='setup.exe')));await idle();
  fs.copyFileSync(M+'+pieces.7z.002.sample',W+'pieces.7z.002');await wait(4000);await idle();check('and reported once, whichever part is new ('+(await split()).length+')',(await split()).length===1&&(await split())[0].path.endsWith('.001'));
+ const doc=async n=>(await ask('hits')).hits.filter(h=>h.path.endsWith(n));
+ fs.copyFileSync(M+'Salary pass 4455.docm.sample',W+'Salary.docm');fs.copyFileSync(M+'Statement pass 4455.pdf.sample',W+'Statement.pdf');
+ check('a locked document is reported',await until(async()=>(await doc('Salary.docm')).length===1));await wait(3000);await idle();
+ const D=(await doc('Salary.docm'))[0].path;check('a locked PDF that arrives by itself is not',(await doc('Statement.pdf')).length===0);
+ await ask('unlock',D+'|4455');await wait(300);await idle();check('with the password its macros are found',(await doc('Salary.docm')).some(h=>h.score>=5));
  for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
  await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
 })();

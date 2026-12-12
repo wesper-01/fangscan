@@ -3,10 +3,14 @@
 //! reveal what they actually do instead of hiding behind eval and char codes.
 
 mod archive;
+mod cab;
 mod decrypt;
 mod disc;
+mod disk;
 mod json;
 mod local;
+mod office;
+mod pdf;
 mod ppmd;
 mod program;
 mod rar;
@@ -40,6 +44,7 @@ const RULE_TABLE: &[Rule] = &[
     ("msxml2.serverxmlhttp", 2, "downloads over HTTP (XMLHTTP)", "T1105"),
     ("microsoft.xmlhttp", 2, "downloads over HTTP (XMLHTTP)", "T1105"),
     ("winhttp", 2, "downloads over HTTP (WinHttp)", "T1105"),
+    ("urldownloadtofile", 3, "downloads files", "T1105"),
     ("activexobject", 0, "creates COM objects", "T1559.001"), // old browser fallbacks do too
     ("powershell", 2, "starts PowerShell", "T1059.001"),
     ("-encodedcommand", 3, "encoded PowerShell command", "T1027.010"),
@@ -187,6 +192,12 @@ const TECHNIQUES: &[(&str, &str, &str)] = &[
     ("T1027.010", "Obfuscated Files or Information: Command Obfuscation", "hides its code"),
     ("T1027.001", "Obfuscated Files or Information: Binary Padding", "hides its code"),
     ("T1027.002", "Obfuscated Files or Information: Software Packing", "hides its code"),
+    ("T1059.005", "Command and Scripting Interpreter: Visual Basic", "runs commands"),
+    ("T1221", "Template Injection", "downloads files"),
+    ("T1559.002", "Inter-Process Communication: Dynamic Data Exchange", "runs commands"),
+    ("T1204.002", "User Execution: Malicious File", "runs commands"),
+    ("T1203", "Exploitation for Client Execution", "runs commands"),
+    ("T1187", "Forced Authentication", "steals passwords"),
     ("T1003", "OS Credential Dumping", "steals passwords"),
     ("T1553.002", "Subvert Trust Controls: Code Signing", "fakes a signature"),
     ("T1056.001", "Input Capture: Keylogging", "records typing"),
@@ -281,6 +292,11 @@ const LURE_EXTS: &[&str] = &[
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "jpg", "jpeg", "png", "gif", "bmp",
     "mp3", "mp4", "avi", "mov", "wav",
 ];
+/// Documents that can carry macros, scripts or other files.
+const DOCUMENT_EXTS: &[&str] = &[
+    "pdf", "rtf", "doc", "docx", "docm", "dot", "dotx", "dotm", "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm", "xla", "xlam",
+    "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm", "pot", "potx", "potm",
+];
 /// Extensions Windows runs on double-click.
 const RUNNABLE_EXTS: &[&str] = &[
     "exe", "scr", "com", "pif", "bat", "cmd", "js", "jse", "vbs", "vbe", "wsf", "hta", "ps1", "lnk", "msi", "jar",
@@ -293,6 +309,8 @@ const MAX_CONVERT: usize = 512 << 10;
 const SMALL: usize = 64 << 10;
 /// Rewriting takes seconds per script. In bigger scans, such as a whole drive, only scripts with a clear sign get it.
 const THOROUGH: usize = 2000;
+/// The files the user asked about by name.
+static ASKED: OnceLock<Vec<PathBuf>> = OnceLock::new();
 static BIG_SCAN: AtomicBool = AtomicBool::new(false);
 const SANDBOX_TIMEOUT: Duration = Duration::from_secs(20);
 const SUSPICIOUS: u32 = 3;
@@ -322,6 +340,21 @@ impl Finding {
     fn add(&mut self, weight: u32, why: &str, technique: &'static str) {
         self.reasons.push((weight, why.into(), technique));
         self.score += weight;
+    }
+
+    fn merge(&mut self, other: Finding) {
+        for (weight, why, technique) in other.reasons {
+            if !self.reasons.iter().any(|r| r.1 == why) {
+                self.add(weight, &why, technique);
+            }
+        }
+        for (all, more) in [(&mut self.evidence, other.evidence), (&mut self.indicators, other.indicators)] {
+            for line in more {
+                if all.len() < 10 && !all.contains(&line) {
+                    all.push(line);
+                }
+            }
+        }
     }
 
     /// Where it is. Windows names can't contain ">", so this is never mistaken for a plain path.
@@ -403,6 +436,7 @@ fn main() {
     if missing.len() == roots.len() {
         std::process::exit(2);
     }
+    let _ = ASKED.set(if env::var_os("FANGSCAN_NEW").is_some() { Vec::new() } else { roots.clone() });
     let start = Instant::now();
     let mut files = Vec::new();
     for root in &roots {
@@ -428,8 +462,14 @@ fn main() {
                         println!("@{}/{} {}", next.load(Relaxed).min(files.len()), files.len(), json_str(&path.file_name().unwrap_or_default().to_string_lossy()));
                     }
                     let mut hits: Vec<Finding> = scan_file(path, sandbox, &bytes).into_iter().collect();
-                    if is_archive(&path.to_string_lossy()) {
-                        hits.extend(scan_zip(path, sandbox, &bytes));
+                    if is_archive(&path.to_string_lossy()) || is_document(&path.to_string_lossy()) {
+                        for more in scan_zip(path, sandbox, &bytes) {
+                            // What its name and its contents say about a file belongs together.
+                            match hits.iter_mut().find(|f| f.path == more.path && f.inside == more.inside) {
+                                Some(f) => f.merge(more),
+                                None => hits.push(more),
+                            }
+                        }
                     }
                     hits.retain(|f| f.score >= SUSPICIOUS);
                     // The list of known malware is stronger than the list of allowed files.
@@ -579,7 +619,11 @@ fn is_archive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // .001, .r00 and .z01 are parts of split ones.
     let part = name.rsplit_once('.').is_some_and(|(_, e)| e.len() == 3 && e.trim_start_matches(['r', 'z']).bytes().all(|b| b.is_ascii_digit()) && e[1..].bytes().all(|b| b.is_ascii_digit()));
-    part || [".zip", ".rar", ".7z", ".iso", ".img"].iter().any(|e| name.ends_with(e))
+    part || [".zip", ".rar", ".7z", ".iso", ".img", ".cab", ".vhd", ".vhdx"].iter().any(|e| name.ends_with(e))
+}
+
+fn is_document(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| DOCUMENT_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Everything suspicious inside an archive.
@@ -596,7 +640,7 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     let dir = env::temp_dir().join(format!("fangscan-zip-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed)));
     static DEPTH: OnceLock<usize> = OnceLock::new();
     let max_depth = *DEPTH.get_or_init(|| local::setting("zip-depth", ZIP_DEPTH).min(10));
-    if max_depth == 0 {
+    if max_depth == 0 && !is_document(&path.to_string_lossy()) {
         return Vec::new();
     }
     let mut z = Unzip { dir, max_depth, too_deep: false, files: 0, budget: MAX_UNPACKED, passwords: passwords(), tries: 2000, sandbox, bytes, found: Vec::new() };
@@ -667,11 +711,25 @@ impl Unzip<'_> {
         let Some(mut file) = archive::Source::open(parts) else { return };
         add_passwords(&mut self.passwords, name);
         let mut all = Contents { prefix, depth, ..Contents::default() };
+        if is_document(name) {
+            self.document(&mut file, &parts[0], name, &mut all);
+            self.found.extend(all.hits.into_iter().map(|h| h.0).filter(|f| f.score >= SUSPICIOUS));
+            return self.next(all.archives, prefix, depth);
+        }
         match archive::kind(&mut file) {
             archive::Kind::Zip => self.zip(&mut file, &mut all),
             archive::Kind::SevenZip => self.seven_zip(&mut file, &mut all),
             archive::Kind::Rar => self.rar(&mut file, &mut all),
-            archive::Kind::Disc => self.disc(&mut file, &mut all),
+            archive::Kind::Cab => self.cab(&mut file, &mut all),
+            archive::Kind::Disk => {
+                let files = disk::files(&mut file);
+                self.disc(&mut file, files.map(|f| (f, false)), &mut all);
+            }
+            archive::Kind::HalfDisk => all.unread.push("it only holds the changes to another disk".into()),
+            archive::Kind::Disc => {
+                let files = disc::files(&mut file);
+                self.disc(&mut file, files, &mut all);
+            }
         }
         for (mut f, script) in all.hits {
             if all.files == 1 && script {
@@ -690,9 +748,127 @@ impl Unzip<'_> {
             }
         }
         // Last, so that every note in this archive has been read for passwords.
-        for (copy, name) in all.archives {
-            self.scan(std::slice::from_ref(&copy), name.rsplit('\\').next().unwrap_or(""), &format!("{prefix}{name} > "), depth + 1);
+        self.next(all.archives, prefix, depth);
+    }
+
+    fn next(&mut self, archives: Vec<(PathBuf, String)>, prefix: &str, depth: usize) {
+        for (copy, name) in archives {
+            let last = name.rsplit('\\').next().unwrap_or("");
+            let prefix = format!("{prefix}{name} > ");
+            self.scan(std::slice::from_ref(&copy), last, &prefix, depth + 1);
             let _ = fs::remove_file(&copy);
+        }
+    }
+
+    /// Looks into a document: its macros or scripts, the files in it, and what it fetches.
+    fn document(&mut self, file: &mut archive::Source, path: &Path, name: &str, all: &mut Contents) {
+        let size = file.length();
+        if size > MAX_ENTRY as u64 {
+            return;
+        }
+        let start = archive::piece(file, 0, 1024).unwrap_or_default();
+        let pdf = start.windows(5).any(|w| w == b"%PDF-");
+        let mut f = Finding { inside: all.prefix.trim_end_matches(" > ").to_string(), ..Finding::default() };
+        let (mut guessed, mut locked) = (false, false);
+        let seen = if pdf {
+            let data = archive::piece(file, 0, size).unwrap_or_default();
+            match pdf::look(&data, "") {
+                Err(archive::Fault::Locked) => {
+                    let seen = self.try_passwords(|p| pdf::look(&data, p).ok());
+                    guessed = seen.is_some() && self.guessed();
+                    // Banks and doctors send these every day. So only someone who asks about this very file hears of it.
+                    locked = seen.is_none() && all.depth == 1 && ASKED.get().is_some_and(|a| a.iter().any(|a| a == path));
+                    seen
+                }
+                seen => seen.ok(),
+            }
+        } else if start.starts_with(office::OLE) {
+            let data = archive::piece(file, 0, size).unwrap_or_default();
+            if office::Ole::new(&data).is_some_and(|o| o.is_lock()) {
+                let mut open = office::unlock(&data, office::BUILT_IN).ok();
+                if open.is_some() {
+                    f.add(1, "locked with a password that Office knows itself, which only keeps scanners out", "T1027");
+                } else {
+                    open = self.try_passwords(|p| office::unlock(&data, p).ok());
+                    guessed = open.is_some() && self.guessed();
+                }
+                locked = open.is_none();
+                open.and_then(|data| {
+                    let copy = self.dir.join("document");
+                    fs::write(&copy, data).ok()?;
+                    let seen = archive::Source::open(std::slice::from_ref(&copy)).map(|mut s| office::look(&mut s, name));
+                    let _ = fs::remove_file(&copy);
+                    seen
+                })
+            } else {
+                Some(office::look(file, name))
+            }
+        } else if start.starts_with(b"PK") {
+            Some(office::look(file, name))
+        } else {
+            None
+        };
+        if locked {
+            f.add(3, "locked with a password, so nobody can look inside", "T1027.013");
+        }
+        if let Some(seen) = seen {
+            for (weight, why, technique) in seen.reasons {
+                f.add(weight, &why, technique);
+            }
+            f.evidence = seen.evidence;
+            if !seen.macros.is_empty() {
+                // The same rules as for scripts of their own. They aren't run, as they need Office or a PDF reader.
+                self.files += 1;
+                let copy = self.dir.join(self.files.to_string());
+                if let Some(script) = scan_as(&copy, Some(seen.macros.as_bytes()), if pdf { "script.js" } else { "macro.vbs" }, false, self.bytes) {
+                    f.merge(script);
+                }
+                let _ = fs::remove_file(&copy);
+            }
+            if f.score >= SUSPICIOUS && f.reasons.iter().any(|r| r.1 == office::RUNS_ITSELF && r.0 == 0) {
+                f.add(2, "which starts by itself", "");
+            }
+            for link in &seen.links {
+                indicators(link, &mut f.indicators);
+            }
+            if f.indicators.iter().any(|address| local::lists().is_bad_address(address)) {
+                f.add(10, "contacts an address on your list of bad ones", "");
+            }
+            for (name, data) in seen.files {
+                let name = archive::clean(&name);
+                let before = all.hits.len();
+                self.one(all, &name, &data, false);
+                if What::of(&name).runs || is_program(&data) {
+                    if all.hits.len() == before {
+                        all.hits.push((Finding { inside: format!("{}{name}", all.prefix), ..Finding::default() }, false));
+                    }
+                    all.hits[before].0.add(3, "hidden in a document", "T1027.009");
+                }
+            }
+        }
+        if guessed && f.score > 0 {
+            f.add(2, "locked to keep scanners out, with a password that is easy to find", "T1027");
+        }
+        all.hits.push((f, false));
+    }
+
+    fn cab(&mut self, file: &mut archive::Source, all: &mut Contents) {
+        let Some((files, folders)) = cab::read(file) else { return };
+        all.files = files.len();
+        for (i, folder) in folders.iter().enumerate() {
+            let items: Vec<_> = files.iter().filter(|f| f.place.is_some_and(|p| p.0 == i)).collect();
+            let size = items.iter().map(|f| f.place.map_or(0, |p| p.1) + f.size).max().unwrap_or(0);
+            let max = self.budget.min(MAX_FOLDER);
+            let data = if size <= max { folder.unpack(file, max as usize) } else { None };
+            self.budget = self.budget.saturating_sub(data.as_ref().map_or(0, |d| d.len() as u64));
+            let part = |f: &cab::File| f.place.and_then(|(_, at)| data.as_ref()?.get(at as usize..(at + f.size) as usize));
+            items.iter().filter(|f| f.name.to_ascii_lowercase().ends_with(".txt")).take(20).for_each(|f| self.note(&f.name, part(f).unwrap_or_default()));
+            for item in items {
+                if part(item).is_none() && size <= MAX_FOLDER {
+                    all.miss(&item.name);
+                }
+                self.one(all, &item.name, part(item).unwrap_or_default(), false);
+            }
         }
     }
 
@@ -708,7 +884,7 @@ impl Unzip<'_> {
             all.files += 1;
             all.inflated(&entry.name, entry.size, entry.packed);
             // Documents and pictures only get their start checked, unless it is a program's or there are hashes to compare.
-            let start = if !is.known() || is.lure && local::lists().bad.is_empty() { archive::read(file, entry, HEADER as usize) } else { None };
+            let start = if !is.known() || is.lure && !is.document && local::lists().bad.is_empty() { archive::read(file, entry, HEADER as usize) } else { None };
             let program = start.as_ref().is_some_and(|d| is_program(d));
             if !is.known() && !program {
                 continue;
@@ -735,23 +911,30 @@ impl Unzip<'_> {
         }
     }
 
-    fn disc(&mut self, file: &mut archive::Source, all: &mut Contents) {
-        let Some((files, unsure)) = disc::files(file) else { return };
+    /// The files of a disc or disk image. `unsure`: there may be others.
+    fn disc(&mut self, file: &mut archive::Source, files: Option<(Vec<disc::File>, bool)>, all: &mut Contents) {
+        let Some((files, unsure)) = files else { return };
         if unsure {
             all.unread.push("Windows may show other files than fangscan can read".into());
         }
         all.files = files.len();
         for f in files {
             let mut read = |max: u64| {
-                let mut data = Vec::new();
+                let mut data = f.here.clone().unwrap_or_default();
                 for &(at, size) in &f.parts {
-                    data.extend(archive::piece(file, at, size.min(max - data.len() as u64))?);
+                    let size = size.min(max.saturating_sub(data.len() as u64));
+                    if at == disc::ZEROS { data.resize(data.len() + size as usize, 0) } else { data.extend(archive::piece(file, at, size)?) }
                 }
                 Some(data)
             };
+            if f.unreadable {
+                all.miss(&f.name);
+                self.one(all, &f.name, &[], false);
+                continue;
+            }
             let is = What::of(&f.name);
             let start = read(HEADER).unwrap_or_default();
-            let whole = is.code || is.archive || is_program(&start) || is.lure && !local::lists().bad.is_empty();
+            let whole = is.code || is.archive || is.document || is_program(&start) || is.lure && !local::lists().bad.is_empty();
             let data = if whole && f.size <= self.budget.min(MAX_ENTRY as u64) { read(f.size).unwrap_or_default() } else { start };
             self.budget = self.budget.saturating_sub(data.len() as u64);
             if f.name.to_ascii_lowercase().ends_with(".txt") {
@@ -901,7 +1084,7 @@ impl Unzip<'_> {
             }
             all.hits.push((f, is.script));
         }
-        if is.archive && all.depth < self.max_depth && fs::write(&copy, data).is_ok() {
+        if (is.archive && all.depth < self.max_depth || is.document) && !data.is_empty() && fs::write(&copy, data).is_ok() {
             return all.archives.push((copy, full_name.to_string()));
         }
         let _ = fs::remove_file(&copy);
@@ -959,6 +1142,7 @@ struct What {
     script: bool,
     lure: bool,
     archive: bool,
+    document: bool,
     code: bool,
 }
 
@@ -974,12 +1158,13 @@ impl What {
             script: SCRIPT_EXTS.contains(&ext.as_str()) || ext == "lnk",
             lure: LURE_EXTS.contains(&ext.as_str()),
             archive: is_archive(name),
+            document: is_document(name),
             code,
         }
     }
 
     fn known(&self) -> bool {
-        self.code || self.lure || self.archive
+        self.code || self.lure || self.archive || self.document
     }
 }
 

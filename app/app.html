@@ -416,7 +416,7 @@ function settings() {
     ["watch", "Check new downloads", "Files in " + state.folders.join(" and ") + " are checked when they arrive."],
     ["start", "Start with Windows", "fangscan waits quietly in the taskbar."],
     ["auto-quarantine", "Lock away dangerous files for me", "New ones go straight to quarantine. You can always put them back."],
-    ["zip-depth", "Look inside ZIP, RAR, 7z and ISO files", "Also ones inside each other, up to three deep."],
+    ["zip-depth", "Look inside archives and disk images", "ZIP, RAR, 7z, CAB, ISO and VHD, also inside each other, up to three deep."],
   ]) {
     const on = state.settings[name], s = button("", async () => {
       await ask("set", name + "=" + (name === "zip-depth" ? (on ? "0" : "3") : on ? "off" : "on"));
