@@ -49,7 +49,7 @@ pub fn lists() -> &'static Lists {
     })
 }
 
-/// A number from settings.txt, where each line is `name = value`. The tray app writes that file.
+/// A number from settings.txt, where each line is `name = value`. The app writes that file.
 pub fn setting(name: &str, usual: usize) -> usize {
     let text = folder().and_then(|f| fs::read_to_string(f.join("settings.txt")).ok()).unwrap_or_default();
     let value = lines(&text).filter_map(|l| l.split_once('=')).find(|(n, _)| n.trim() == name);

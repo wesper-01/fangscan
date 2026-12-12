@@ -1,0 +1,21 @@
+# fangscan settings. The app changes these for you; you can also edit and save this file yourself.
+# fangscan never goes online, whatever is set here.
+
+# on: check new files in Downloads and Desktop as they arrive.
+watch = on
+
+# on: move new files that look dangerous to quarantine right away. You can always put them back.
+auto-quarantine = off
+
+# on: scan the watched folders once every time fangscan starts.
+scan-on-start = off
+
+# How many ZIPs inside each other to open, from 0 (don't open ZIPs) to 10.
+zip-depth = 3
+
+# More files you can put in this folder, one entry per line:
+#   allow.txt          SHA-256 of files, or folders such as C:\MyTools, that are never reported
+#   known-bad.txt      SHA-256 of known malware, such as an export from MalwareBazaar
+#   bad-addresses.txt  web addresses or host names used by malware, such as a list from URLhaus
+#   rules.txt          your own rules: weight | words & more words | what it means
+#                      for example: 5 | zebra-loader & stage two | starts the zebra loader

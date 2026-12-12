@@ -5,6 +5,15 @@ edition = "2024"
 
 [dependencies]
 
+[[bin]]
+name = "fangscan"
+path = "src/main.rs"
+
+# The taskbar app and its window. package.ps1 ships it as Fangscan.exe.
+[[bin]]
+name = "fangscan-app"
+path = "app/main.rs"
+
 # Detection harness: its own main() prints a scorecard (tests/harness.rs).
 [[test]]
 name = "harness"

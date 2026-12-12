@@ -1,0 +1,25 @@
+// Drives the running app through its server, as the window does.
+// Usage: run.ps1 starts this with the app's address and the watched folder. Needs the samples in harness/.
+const fs=require('fs'),url=new URL(process.argv[2]),key=url.searchParams.get('key'),H=__dirname+'/../../harness/',W=process.argv[3]+'/';
+const ask=async(p,b='')=>{const r=await fetch(url.origin+'/api/'+p,{method:'POST',headers:{'X-Key':key},body:b});return r.ok?r.json():{status:r.status}};
+const wait=ms=>new Promise(r=>setTimeout(r,ms)),hits=async()=>(await ask('hits')).hits.map(h=>h.path.split('\\').pop()).sort().join(',');
+const until=async f=>{for(let i=0;i<120;i++){if(await f())return true;await wait(250)}return false};const idle=()=>until(async()=>{const s=await ask('state');return !s.running&&!s.queued});
+const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCode=1};
+(async()=>{
+ fs.copyFileSync(H+'evasive/delivery.zip.sample',W+'delivery.zip');fs.copyFileSync(H+'malware/grabber.exe.sample',W+'grabber.exe');
+ check('new downloads are found',await until(async()=>await hits()==='delivery.zip,grabber.exe'));await idle();
+ const all=(await ask('hits')).hits.map(h=>h.path),g=all.find(p=>p.endsWith('grabber.exe')),d=all.find(p=>p.endsWith('delivery.zip'));
+ const both=async()=>await hits()==='delivery.zip,grabber.exe';let back=0;
+ for(let i=0;i<5;i++){const a=await ask('quarantine',g),b=await ask('quarantine',d);await ask('undo',a.text);await ask('undo',b.text);if(await until(both))back++}
+ check('lock away and undo, five times ('+back+')',back===5);
+ const c=await ask('quarantine',g);await ask('restore',c.text);await wait(8000);await idle();
+ check('a trusted file stays quiet, right after five undos',await hits()==='delivery.zip');
+ fs.appendFileSync(W+'grabber.exe','changed');await wait(1000);check('a trusted file that changes is reported again',await until(async()=>(await hits()).includes('grabber.exe')));await idle();
+ await ask('set','auto-quarantine=on');fs.copyFileSync(H+'malware/locker.exe.sample',W+'new.exe');fs.writeFileSync(W+'half.exe.crdownload','x');await wait(1500);
+ check('auto: locked away by itself',await until(async()=>!fs.existsSync(W+'new.exe')));await idle();check('auto: suspicious files stay',fs.existsSync(W+'delivery.zip'));await ask('set','auto-quarantine=off');
+ check('it can be put back',(await ask('quarantined')).some(q=>q.path.endsWith('new.exe')));
+ fs.mkdirSync(W+'big');const js=fs.readFileSync(H+'attacks/memory-bomb.js.sample');for(let i=0;i<40;i++)fs.writeFileSync(W+`big/${i}.js`,js);
+ check('a new folder is scanned',await until(async()=>{const s=await ask('state');return s.running&&s.running.total>=30}));const t=Date.now();await ask('stop');check('stop works at once',await idle()&&Date.now()-t<3000);
+ for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
+ await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
+})();

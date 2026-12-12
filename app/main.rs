@@ -1,0 +1,626 @@
+//! The fangscan app: sits in the taskbar, checks new downloads, and shows its window through
+//! the browser that is already there. Scans run in the
+//! separate scanner program, so this one stays small and a scan that goes wrong can't take it down.
+#![windows_subsystem = "windows"]
+
+#[path = "../src/json.rs"]
+mod json;
+mod server;
+mod win;
+
+use json::json_str;
+use server::{Request, Server};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Names that browsers give unfinished downloads.
+const UNFINISHED: &[&str] = &["crdownload", "part", "partial", "download", "opdownload", "tmp"];
+/// How long a file must be left alone before it counts as complete.
+const QUIET: Duration = Duration::from_secs(2);
+/// More new files than this at once, and the whole watched folders are scanned instead.
+const MAX_PATHS: usize = 100;
+const MALWARE: u32 = 5;
+const HISTORY: usize = 1000;
+const BROWSERS: &[&str] = &[
+    r"Microsoft\Edge\Application\msedge.exe",
+    r"Google\Chrome\Application\chrome.exe",
+    r"BraveSoftware\Brave-Browser\Application\brave.exe",
+    r"Vivaldi\Application\vivaldi.exe",
+];
+const NO_WINDOW: u32 = 0x0800_0000;
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// A file waiting for the user's decision.
+struct Hit {
+    path: String,
+    score: u32,
+    json: String,
+}
+
+struct Job {
+    paths: Vec<PathBuf>,
+    title: String,
+    /// Found by watching, not asked for: likely malware may be locked away at once, and the user gets a message.
+    new: bool,
+}
+
+#[derive(Default)]
+struct Progress {
+    title: String,
+    done: usize,
+    total: usize,
+    current: String,
+    found: usize,
+    worst: u32,
+}
+
+#[derive(Default)]
+struct State {
+    paused: bool,
+    running: Option<Progress>,
+    child: Option<Child>,
+    stopped: bool,
+    queued: usize,
+    hits: Vec<Hit>,
+    /// Goes up whenever `hits` changes, so the window knows when to fetch them again.
+    version: usize,
+    /// "time|files|dangerous|unsure|title", oldest first.
+    history: Vec<String>,
+    message: Option<(String, String)>,
+    /// Files put back with Undo, and when: for a few seconds they are not new, whatever Windows says.
+    returned: HashMap<PathBuf, Instant>,
+    /// What the user decided about a file, and when: a scan that began earlier must not bring it up again.
+    decided: HashMap<String, Instant>,
+    /// Whether Windows starts the app. Asking takes a while, so the answer is kept.
+    starts: bool,
+}
+
+struct App {
+    scanner: PathBuf,
+    data: PathBuf,
+    watched: Vec<PathBuf>,
+    about: String,
+    server: &'static Server,
+    state: Mutex<State>,
+    jobs: Mutex<mpsc::Sender<Job>>,
+}
+
+static APP: OnceLock<App> = OnceLock::new();
+
+fn main() {
+    if !win::only_copy() {
+        return;
+    }
+    if let Err(e) = start() {
+        win::say(&format!("fangscan can't start: {e}"));
+    }
+}
+
+fn start() -> Result<(), String> {
+    let home = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())).ok_or("no folder")?;
+    let scanner = std::env::var_os("FANGSCAN_SCANNER").map_or(home.join("scanner").join("fangscan.exe"), PathBuf::from);
+    if !scanner.is_file() {
+        return Err(format!("the scanner is missing at {}", scanner.display()));
+    }
+    let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?).join("fangscan");
+    fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    if !data.join("settings.txt").exists() {
+        fs::write(data.join("settings.txt"), include_str!("settings.txt")).map_err(|e| e.to_string())?;
+    }
+    // Copies of dropped files that an earlier run could not clean up.
+    for old in fs::read_dir(&data).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("dropped")) {
+        let _ = fs::remove_dir_all(old.path());
+    }
+    let watched = match std::env::var_os("FANGSCAN_WATCH") {
+        Some(folder) => vec![PathBuf::from(folder)], // lets tests watch a folder of their own
+        None => win::usual_folders(),
+    };
+    let about = Command::new(&scanner).arg("--about").creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+    let server: &'static Server = Box::leak(Box::new(Server::start(win::secret()).map_err(|e| e.to_string())?));
+    let (jobs, todo) = mpsc::channel();
+    let history = fs::read_to_string(data.join("history.txt")).unwrap_or_default().lines().map(String::from).collect();
+    let state = State { history, hits: read_hits(&data.join("waiting.txt")), ..State::default() };
+    let about = String::from_utf8_lossy(&about.stdout).trim().to_string();
+    let app = APP.get_or_init(|| App { scanner, data, watched, about, server, state: Mutex::new(state), jobs: Mutex::new(jobs) });
+
+    let page: &'static str = include_str!("app.html").replacen("__FANGSCAN_WORDS__", include_str!("../src/words.js"), 1).leak();
+    thread::spawn(move || app.server.run(page, Box::leak(Box::new(move |r: Request| app.answer(r)))));
+    thread::spawn(move || todo.iter().for_each(|job| app.scan(job)));
+    let (changes, seen) = mpsc::channel();
+    for folder in &app.watched {
+        let changes = changes.clone();
+        thread::spawn(move || win::watch(folder, |path, new| _ = changes.send((path, new))));
+    }
+    thread::spawn(move || app.collect(seen));
+    thread::spawn(move || {
+        let starts = app.start_with_windows(None);
+        app.state().starts = starts;
+    });
+    if app.is_on("scan-on-start") {
+        app.queue(app.watched.clone(), "Downloads and Desktop", true);
+    }
+    if std::env::args().nth(1).is_none() {
+        win::Tray::open(app); // started by hand, not by Windows
+    }
+    win::run(app);
+    app.stop();
+    Ok(())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn name_of(path: &str) -> String {
+    Path::new(path).file_name().map_or(path.into(), |n| n.to_string_lossy().into_owned())
+}
+
+/// "path|score|json", as the scanner prints them.
+fn read_hit(line: &str) -> Option<Hit> {
+    let mut parts = line.splitn(3, '|');
+    Some(Hit { path: parts.next()?.into(), score: parts.next()?.parse().ok()?, json: parts.next()?.into() })
+}
+
+fn read_hits(file: &Path) -> Vec<Hit> {
+    let text = fs::read_to_string(file).unwrap_or_default();
+    text.lines().filter_map(read_hit).filter(|h| Path::new(&h.path).exists()).collect()
+}
+
+impl App {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // ---------- settings ----------
+
+    fn settings(&self) -> String {
+        fs::read_to_string(self.data.join("settings.txt")).unwrap_or_default()
+    }
+
+    fn is_on(&self, name: &str) -> bool {
+        setting(&self.settings(), name) == "on"
+    }
+
+    fn set(&self, name: &str, value: &str) {
+        let _ = fs::write(self.data.join("settings.txt"), with_setting(&self.settings(), name, value));
+    }
+
+    fn start_with_windows(&self, on: Option<bool>) -> bool {
+        let exe = std::env::current_exe().unwrap_or_default();
+        // The quotes are part of the value, for folders with spaces. "quiet" keeps the window closed.
+        let value = format!("\\\"{}\\\" quiet", exe.display());
+        let line = match on {
+            None => format!("query {RUN_KEY} /v fangscan"),
+            Some(true) => format!("add {RUN_KEY} /v fangscan /t REG_SZ /d \"{value}\" /f"),
+            Some(false) => format!("delete {RUN_KEY} /v fangscan /f"),
+        };
+        Command::new("reg").raw_arg(line).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success())
+    }
+
+    // ---------- new files ----------
+
+    /// Gathers changed files and hands them over once they have been quiet for a while.
+    fn collect(&self, seen: mpsc::Receiver<(PathBuf, bool)>) {
+        let mut waiting: HashMap<PathBuf, Instant> = HashMap::new();
+        loop {
+            // Sleeps for good while nothing happens.
+            let next = if waiting.is_empty() { seen.recv().ok() } else { seen.recv_timeout(Duration::from_millis(500)).ok() };
+            if let Some((path, new)) = next {
+                let ext = path.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
+                // A folder "changes" with every file in it; only a new one needs a look of its own.
+                let skip = UNFINISHED.contains(&ext.as_str()) || !new && path.is_dir() || !self.watching();
+                if !skip && !self.state().returned.get(&path).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+                    waiting.insert(path, Instant::now());
+                }
+            }
+            let ready: Vec<PathBuf> = waiting.iter().filter(|(p, t)| t.elapsed() >= QUIET && (!p.exists() || can_read(p))).map(|(p, _)| p.clone()).collect();
+            ready.iter().for_each(|p| _ = waiting.remove(p));
+            let mut ready: Vec<PathBuf> = ready.into_iter().filter(|p| p.exists()).collect();
+            if ready.len() > MAX_PATHS {
+                ready = self.watched.clone();
+            }
+            let all = ready.clone();
+            ready.retain(|p| !all.iter().any(|q| q != p && p.starts_with(q)));
+            if let Some(first) = ready.first() {
+                let name = name_of(&first.to_string_lossy());
+                let title = if ready.len() == 1 { name } else { format!("{} new files", ready.len()) };
+                self.queue(ready, &title, true);
+            }
+        }
+    }
+
+    fn watching(&self) -> bool {
+        !self.state().paused && setting(&self.settings(), "watch") != "off"
+    }
+
+    // ---------- scanning ----------
+
+    fn queue(&self, paths: Vec<PathBuf>, title: &str, new: bool) {
+        if !paths.is_empty() {
+            self.state().queued += 1;
+            let _ = self.jobs.lock().unwrap().send(Job { paths, title: title.into(), new });
+        }
+    }
+
+    fn scan(&self, job: Job) {
+        let started = Instant::now();
+        {
+            let mut s = self.state();
+            s.queued -= 1;
+            s.stopped = false;
+            s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
+        }
+        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(_) => return self.state().running = None,
+        };
+        let out = child.stdout.take().unwrap();
+        self.state().child = Some(child);
+        let (mut hits, mut files) = (Vec::new(), 0);
+        for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end();
+            let mut s = self.state();
+            let Some(p) = &mut s.running else { break };
+            if let Some((count, name)) = line.strip_prefix('@').and_then(|l| l.split_once(' ')) {
+                let (done, total) = count.split_once('/').unwrap_or(("0", "0"));
+                // The last file is still being checked while it is named.
+                (p.done, p.total, p.current) = (p.done.max(done.parse().unwrap_or(0)), total.parse().unwrap_or(0), name.into());
+                files = p.total;
+            } else if let Some(hit) = line.strip_prefix('!').and_then(read_hit) {
+                (p.found, p.worst) = (p.found + 1, p.worst.max(hit.score));
+                hits.push(hit);
+            }
+        }
+        for batch in job.paths.iter().filter(|p| p.parent() == Some(&self.data)) {
+            let _ = fs::remove_dir_all(batch); // only copies
+        }
+        let mut s = self.state();
+        if let Some(mut child) = s.child.take() {
+            drop(s);
+            let _ = child.wait();
+            s = self.state();
+        }
+        let stopped = std::mem::take(&mut s.stopped);
+        s.running = None;
+        let count = |bad: bool| hits.iter().filter(|h| (h.score >= MALWARE) == bad).map(|h| &h.path).collect::<HashSet<_>>().len();
+        let (bad, odd) = (count(true), count(false));
+        let first = hits.iter().max_by_key(|h| h.score).map(|h| name_of(&h.path));
+        let danger: HashSet<String> = hits.iter().filter(|h| h.score >= MALWARE).map(|h| h.path.clone()).collect();
+        // A finished scan knows better than an older one about the same files.
+        s.hits.retain(|h| stopped || !job.paths.iter().any(|p| Path::new(&h.path).starts_with(p)));
+        s.decided.retain(|_, t| *t > started);
+        let decided = std::mem::take(&mut s.decided);
+        s.hits.extend(hits.into_iter().filter(|h| !decided.contains_key(&h.path)));
+        s.decided = decided;
+        s.hits.sort_by_key(|h| std::cmp::Reverse(h.score));
+        if !stopped {
+            s.history.push(format!("{}|{files}|{bad}|{odd}|{}", now(), job.title.replace('|', " ")));
+            let extra = s.history.len().saturating_sub(HISTORY);
+            s.history.drain(..extra);
+            let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
+        }
+        self.save(s);
+
+        if let (true, Some(first)) = (job.new, first) {
+            let moved = if self.is_on("auto-quarantine") { danger.iter().filter(|p| self.quarantine(p).is_some()).count() } else { 0 };
+            let (title, text) = match (bad, moved) {
+                (0, _) => (format!("Take a look at {first}"), "It may be fine. Click to see what stood out.".to_string()),
+                (_, m) if m == bad => (format!("{first} is locked away"), "It looked dangerous. Click to see why, or to put it back.".into()),
+                _ => (format!("Don't open {first}"), "It looks dangerous. Click to see why and what to do.".into()),
+            };
+            self.state().message = Some((title, text));
+        }
+        win::refresh();
+    }
+
+    fn stop(&self) {
+        let mut s = self.state();
+        s.stopped = true;
+        if let Some(child) = &mut s.child {
+            let _ = child.kill();
+        }
+    }
+
+    /// Remembers the waiting files across restarts.
+    fn save(&self, mut s: MutexGuard<State>) {
+        s.version += 1;
+        let lines: Vec<String> = s.hits.iter().map(|h| format!("{}|{}|{}", h.path, h.score, h.json)).collect();
+        let _ = fs::write(self.data.join("waiting.txt"), lines.join("\n"));
+    }
+
+    // ---------- files ----------
+
+    /// Runs one of the scanner's file commands and returns the line it printed, if it worked.
+    fn manage(&self, command: &str, item: &str) -> Result<String, String> {
+        let out = Command::new(&self.scanner).arg(command).arg(item).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() { Ok(text) } else { Err(text) }
+    }
+
+    fn forget(&self, path: &str) {
+        let mut s = self.state();
+        s.hits.retain(|h| h.path != path);
+        s.decided.insert(path.into(), Instant::now());
+        self.save(s);
+        win::refresh();
+    }
+
+    /// Returns the id to restore it by.
+    fn quarantine(&self, path: &str) -> Option<String> {
+        let line = self.manage("--quarantine", path).ok()?;
+        self.forget(path);
+        line.strip_prefix("quarantined ")?.split("  ").next().map(String::from)
+    }
+
+    /// Puts a file back. `trust`: it was a mistake, so don't report it again; otherwise it goes back to waiting.
+    fn restore(&self, id: &str, trust: bool) -> Result<String, String> {
+        // Noted first, as Windows announces the file the moment it is back. A trusted file needs no note: its contents
+        // are on the list before anyone looks at it again, and if they change it is checked like any other.
+        let list = self.manage("--list-quarantine", "")?;
+        let path = list.lines().filter_map(|l| l.split_once("  ")).find(|(i, _)| *i == id).ok_or("it is not in quarantine")?.1.to_string();
+        if !trust {
+            self.state().returned.insert(PathBuf::from(&path), Instant::now());
+        }
+        self.manage("--restore", id)?;
+        if trust {
+            self.manage("--allow", &path)?;
+        } else {
+            self.queue(vec![PathBuf::from(&path)], &name_of(&path), false);
+        }
+        Ok(path)
+    }
+
+    // ---------- the window ----------
+
+    fn answer(&self, r: Request) -> Option<String> {
+        let done = |result: Result<String, String>| match result {
+            Ok(text) => format!(r#"{{"ok":true,"text":{}}}"#, json_str(&text)),
+            Err(text) => format!(r#"{{"ok":false,"text":{}}}"#, json_str(&text)),
+        };
+        if r.path == "/api/drop" {
+            return Some(done(self.receive(r)));
+        }
+        let mut body = String::new();
+        r.body.take(64 << 10).read_to_string(&mut body).ok()?;
+        // Only files the app itself listed can be acted on.
+        let listed = || self.state().hits.iter().any(|h| h.path == body);
+        let ok = || Ok(String::new());
+        Some(match r.path.as_str() {
+            "/api/state" => self.state_json(),
+            "/api/hits" => {
+                let s = self.state();
+                let hits: Vec<&str> = s.hits.iter().map(|h| h.json.as_str()).collect();
+                format!(r#"{{"version":{},"hits":[{}]}}"#, s.version, hits.join(","))
+            }
+            "/api/about" => self.about.clone(),
+            "/api/quarantined" => {
+                let lines = self.manage("--list-quarantine", "").unwrap_or_default();
+                let items: Vec<String> = lines.lines().filter_map(|l| l.split_once("  ")).map(|(id, path)| format!(r#"{{"id":{},"path":{}}}"#, json_str(id), json_str(path))).collect();
+                format!("[{}]", items.join(","))
+            }
+            "/api/scan" => {
+                match body.as_str() {
+                    "watched" => self.queue(self.watched.clone(), "Downloads and Desktop", false),
+                    "dropped" => {
+                        // Out of the way of files that are dropped while this scan runs.
+                        let batch = self.data.join(format!("dropped-{}", now()));
+                        fs::rename(self.data.join("dropped"), &batch).ok()?;
+                        self.queue(vec![batch], "dropped files", false);
+                    }
+                    "files" | "folder" => {
+                        let paths = if body == "files" { win::pick_files() } else { win::pick_folder().into_iter().collect() };
+                        let Some(first) = paths.first() else { return Some(done(Err(String::new()))) };
+                        let title = if paths.len() == 1 { name_of(&first.to_string_lossy()) } else { format!("{} files", paths.len()) };
+                        self.queue(paths, &title, false);
+                    }
+                    _ => return None,
+                }
+                done(ok())
+            }
+            "/api/stop" => {
+                self.stop();
+                done(ok())
+            }
+            "/api/pause" => {
+                let on = self.watching();
+                self.state().paused = on;
+                if !on {
+                    self.set("watch", "on");
+                }
+                win::refresh();
+                done(ok())
+            }
+            "/api/quarantine" if listed() => done(match self.manage("--quarantine", &body) {
+                Ok(line) => {
+                    self.forget(&body);
+                    Ok(line.strip_prefix("quarantined ").and_then(|l| l.split("  ").next()).unwrap_or("").into())
+                }
+                Err(line) => Err(line),
+            }),
+            "/api/allow" if listed() => {
+                let result = self.manage("--allow", &body);
+                if result.is_ok() {
+                    self.forget(&body);
+                }
+                done(result)
+            }
+            "/api/dismiss" if listed() => {
+                self.forget(&body);
+                done(ok())
+            }
+            "/api/undo" => done(self.restore(&body, false)),
+            "/api/restore" => done(self.restore(&body, true)),
+            "/api/set" => {
+                match body.split_once('=')? {
+                    ("start", v) => {
+                        self.start_with_windows(Some(v == "on"));
+                        let starts = self.start_with_windows(None);
+                        self.state().starts = starts;
+                    }
+                    (name @ ("watch" | "auto-quarantine" | "scan-on-start" | "zip-depth"), v @ ("on" | "off" | "0" | "3")) => self.set(name, v),
+                    _ => return None,
+                }
+                if body.starts_with("watch=") {
+                    self.state().paused = false;
+                }
+                win::refresh();
+                done(ok())
+            }
+            _ => return None,
+        })
+    }
+
+    /// Saves a file dropped on the window. Browsers don't say where it came from, so a copy is checked.
+    fn receive(&self, r: Request) -> Result<String, String> {
+        let name: String = r.query.chars().filter(|c| !c.is_control() && !r#"<>:"/\|?*"#.contains(*c)).take(150).collect();
+        let name = name.trim_matches([' ', '.']);
+        if name.is_empty() {
+            return Err("that file has no usable name".into());
+        }
+        let folder = self.data.join("dropped").join(format!("{}-{}", now(), r.size));
+        fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let mut file = fs::File::create(folder.join(name)).map_err(|e| e.to_string())?;
+        std::io::copy(r.body, &mut file).and_then(|_| file.flush()).map_err(|e| e.to_string())?;
+        Ok(String::new())
+    }
+
+    fn state_json(&self) -> String {
+        let (text, watching) = (self.settings(), self.watching());
+        let folders: Vec<String> = self.watched.iter().map(|p| json_str(&name_of(&p.to_string_lossy()))).collect();
+        let s = self.state();
+        let running = s.running.as_ref().map_or("null".into(), |p| {
+            let current = if p.current.is_empty() { "\"\"" } else { &p.current };
+            format!(r#"{{"title":{},"done":{},"total":{},"current":{current},"found":{},"danger":{}}}"#, json_str(&p.title), p.done, p.total, p.found, p.worst >= MALWARE)
+        });
+        // Enough for a week's chart and the list of last checks.
+        let since = now().saturating_sub(8 * 86_400);
+        let recent = s.history.len().saturating_sub(6);
+        let history: Vec<String> = s.history.iter().enumerate().filter_map(|(i, line)| {
+            let mut p = line.splitn(5, '|');
+            let (time, files, bad, odd) = (p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?);
+            (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{}]", json_str(p.next().unwrap_or(""))))
+        }).collect();
+        format!(
+            r#"{{"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
+            folders.join(","), s.queued, s.version, history.join(","), json_str(&self.data.join("dropped").to_string_lossy()), s.starts,
+            setting(&text, "auto-quarantine") == "on", setting(&text, "zip-depth") != "0",
+        )
+    }
+}
+
+impl win::Tray for App {
+    fn look(&self) -> (win::Icon, String) {
+        let watching = self.watching();
+        let s = self.state();
+        let waiting = s.hits.iter().map(|h| &h.path).collect::<HashSet<_>>().len();
+        let text = match waiting {
+            0 if watching => "watching for new files".into(),
+            0 => "not watching".into(),
+            1 => "1 file needs you".into(),
+            n => format!("{n} files need you"),
+        };
+        let icon = if waiting > 0 { win::Icon::Alert } else if watching { win::Icon::On } else { win::Icon::Paused };
+        (icon, format!("fangscan: {text}"))
+    }
+
+    fn message(&self) -> Option<(String, String)> {
+        self.state().message.take()
+    }
+
+    fn menu(&self) -> Vec<(u32, String)> {
+        let (_, text) = self.look();
+        let pause = if self.watching() { "Pause watching" } else { "Start watching" };
+        let line = |id, text: &str| (id, text.to_string());
+        vec![(0, text), line(0, ""), line(1, "Open fangscan"), line(2, "Scan Downloads and Desktop"), line(3, pause), line(0, ""), line(4, "Quit")]
+    }
+
+    fn chosen(&self, id: u32) {
+        match id {
+            1 => self.open(),
+            2 => {
+                self.queue(self.watched.clone(), "Downloads and Desktop", false);
+                self.open();
+            }
+            3 => {
+                let on = self.watching();
+                self.state().paused = on;
+                if !on {
+                    self.set("watch", "on");
+                }
+                win::refresh();
+            }
+            _ => win::quit(),
+        }
+    }
+
+    fn open(&self) {
+        if std::env::var_os("FANGSCAN_NO_WINDOW").is_some() || win::focus("fangscan") {
+            let _ = fs::write(self.data.join("address.txt"), self.address()).ok().filter(|_| std::env::var_os("FANGSCAN_NO_WINDOW").is_some());
+            return;
+        }
+        // These can show a page as a window of its own, without tabs or an address bar.
+        let places = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os);
+        let browser = places.flat_map(|p| BROWSERS.iter().map(move |b| Path::new(&p).join(b))).find(|p| p.is_file());
+        let app = browser.and_then(|b| Command::new(b).arg(format!("--app={}", self.address())).arg("--window-size=1180,900").spawn().ok());
+        if app.is_none() && !win::open_address(&self.address()) {
+            win::say("fangscan can't open its window: no browser found.");
+        }
+    }
+}
+
+impl App {
+    fn address(&self) -> String {
+        format!("http://127.0.0.1:{}/?key={}", self.server.port, self.server.key)
+    }
+}
+
+fn can_read(path: &Path) -> bool {
+    path.is_dir() || fs::File::open(path).is_ok() // not while a browser or Defender still holds it
+}
+
+/// The value in a `name = value` line, or "".
+fn setting<'a>(text: &'a str, name: &str) -> &'a str {
+    text.lines().filter_map(|l| l.split_once('=')).find(|(n, _)| n.trim() == name).map_or("", |(_, v)| v.trim())
+}
+
+/// The settings with one value changed. Comments and everything else stay as the user left them.
+fn with_setting(text: &str, name: &str, value: &str) -> String {
+    let is_it = |l: &str| l.split_once('=').is_some_and(|(n, _)| n.trim() == name);
+    let new = format!("{name} = {value}");
+    let mut lines: Vec<&str> = text.lines().map(|l| if is_it(l) { new.as_str() } else { l }).collect();
+    if !lines.contains(&new.as_str()) {
+        lines.push(&new);
+    }
+    lines.join("\r\n") + "\r\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_keep_the_users_text() {
+        let text = "# watch = off\r\nwatch = on\r\n\r\nzip-depth=3\r\n";
+        assert_eq!(setting(text, "watch"), "on");
+        assert_eq!(setting(text, "zip-depth"), "3");
+        assert_eq!(setting(text, "other"), "");
+        let text = with_setting(text, "watch", "off");
+        assert_eq!(text, "# watch = off\r\nwatch = off\r\n\r\nzip-depth=3\r\n");
+        assert_eq!(setting(&with_setting(&text, "new", "1"), "new"), "1");
+    }
+
+    #[test]
+    fn hits_survive_odd_names() {
+        let h = read_hit(r#"C:\a [1]\it's.js|12|{"path":"x|y"}"#).unwrap();
+        assert_eq!((h.path.as_str(), h.score, h.json.as_str()), (r"C:\a [1]\it's.js", 12, r#"{"path":"x|y"}"#));
+        assert!(read_hit("nonsense").is_none());
+    }
+}

@@ -9,21 +9,22 @@ It's a second opinion, not an antivirus: keep Microsoft Defender on.
 1. Unzip `Fangscan-<version>.zip` somewhere permanent, such as Documents.
 2. Open the `Fangscan` folder and run `Fangscan.exe`.
 3. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
-4. A blue shield appears in the taskbar tray. It may be hidden under the **^** arrow.
-5. To start it with Windows, right-click the shield and tick **Start with Windows**.
+4. The fangscan window opens, and an icon with two fangs appears in the taskbar tray. It may be hidden under the **^** arrow.
+5. To start it with Windows, open **Settings** and turn on **Start with Windows**.
+
+The window uses the browser you already have: Edge, Chrome, Brave or Vivaldi as a window of its own, or else a tab in your usual browser.
 
 ## Using it
 
-- New files in Downloads and Desktop, including in subfolders, are scanned a few seconds after they finish downloading.
-- If a file looks fine, nothing happens.
-- If something looks wrong you get a notification. Click it to open the report: what was found, what the file did in the sandbox, and what to do next.
-- The shield turns red after an alert until you open the report, and gray while watching is paused.
-- Right-click the shield to scan now, open the last report, pause, or quit. **Deal with last alert** lets you quarantine the files or always allow them, and **Quarantine** lets you restore them.
-- fangscan warns you; it can't stop a program you start. Turn on `auto-quarantine` in **Settings** to have likely malware moved away as soon as it is found.
+- New files in Downloads and Desktop, including in subfolders, are checked a few seconds after they finish downloading. If a file looks fine, nothing happens. If not, you get a message: click it to see why, and what to do.
+- To check something yourself, drop files on the window, or choose files or a folder. Dropped files are copied first, so only the copy is checked.
+- The meter shows the most serious file still waiting for your decision. For each one you can **Quarantine** it, which you can undo, or say **I trust this file**.
+- Closing the window keeps fangscan watching. The icon turns orange while a file needs you, and gray while watching is paused. Right-click it to scan, pause or quit.
+- fangscan warns you; it can't stop a program you start. Turn on **Lock away dangerous files for me** to have new ones quarantined as soon as they are found.
 
 ## Settings and your own lists
 
-**Settings** in the menu opens `%LOCALAPPDATA%\fangscan\settings.txt`, which explains each option: `auto-quarantine`, `scan-on-start` and `zip-depth`. The same folder can hold lists that fangscan reads at every scan, so you can keep it up to date without a new version:
+The app keeps everything in `%LOCALAPPDATA%\fangscan`. **Settings** changes `settings.txt` there, which you can also edit. The same folder can hold lists that fangscan reads at every scan, so you can keep it up to date without a new version:
 
 | File | One entry per line |
 |---|---|
@@ -34,11 +35,10 @@ It's a second opinion, not an antivirus: keep Microsoft Defender on.
 
 fangscan never goes online, so it doesn't update these by itself. Files in quarantine are stored scrambled and can't run. Files that belong to Windows or an installed program are never moved.
 
-| Verdict | What to do |
+| Label | What to do |
 |---|---|
-| Likely malware | Don't open it. The report has steps that fit that file, whether or not you already opened it. |
-| Suspicious | Check where it came from and whether you expected it before opening it. |
-| Evasive | It acts differently when it thinks it's being analysed. Treat it as malware. |
+| Dangerous | Don't open it. Follow the steps the app shows for that file, whether or not you already opened it. |
+| Not sure | Check where it came from and whether you expected it before opening it. |
 
 ## How it catches malware that hides
 
@@ -70,7 +70,7 @@ In web code, where harmless libraries are full of odd-looking words, a suspiciou
 
 ## Uninstall
 
-1. Right-click the shield, untick **Start with Windows**, then click **Quit fangscan**.
+1. In **Settings**, turn off **Start with Windows**. Then right-click the icon and click **Quit**.
 2. Delete the `Fangscan` folder and `%LOCALAPPDATA%\fangscan`, which holds the reports and the log.
 
 ## Limits
@@ -94,14 +94,15 @@ Needs Rust and JDK 17 on `PATH`. The bundled Java is made from that JDK, and the
 
 ```powershell
 .\package.ps1          # builds dist\Fangscan-<version>.zip
-cargo test --release   # scanner and sandbox tests
+cargo test --release   # scanner, sandbox and app tests
+.\tests\app\run.ps1    # the running app, end to end (needs Node)
 ```
 
 | Folder | What it is |
 |---|---|
-| `src/` | Rust scanner and the HTML dashboard template |
+| `src/` | Rust scanner, its HTML report, and the wording both share (`words.js`) |
 | `jsbox/` | JVM sandbox (`JsBox.java`) and the Rhino JavaScript engine |
-| `tray/` | Tray app (`FangscanTray.java`) |
+| `app/` | The app: taskbar icon, folder watcher, local server and window (Rust and `app.html`) |
 | `harness/`, `tests/harness.rs` | Detection harness: labelled samples and the scorecard runner |
 | `testkit/` | Measures fangscan on real malware in a sealed Windows Sandbox: see `testkit/README.md` |
 
