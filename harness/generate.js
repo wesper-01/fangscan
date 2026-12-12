@@ -96,6 +96,9 @@ const wide = (...list) => Buffer.from(list.join('\0') + '\0', 'utf16le');
 write('clean/tool.exe', program([['.text', code, true], ['.rdata', words('GetProcAddress', 'VirtualProtect', 'IsDebuggerPresent', 'https://example.com/help')]]));
 write('clean/setup.exe', program([['.text', code, true], ['.rdata', words('Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'RegSetValueExW')]], noise('installer data', 60000)));
 write('suspicious/packed.exe', program([['.text', noise('packed', 20000), true], ['.rdata', words('LoadLibraryA', 'GetProcAddress')]]));
+const kernel = program([['.text', noise('kernel', 20000), true]]);
+kernel.writeUInt16LE(10, 0x98 + 68);
+write('clean/vmlinuz.efi', kernel); // a Linux kernel: packed, but firmware starts it, not Windows
 write('malware/grabber.exe', program([['.text', code, true], ['.rdata', wide('\\Google\\Chrome\\User Data\\', 'Default\\Login Data', 'https://discord.com/api/webhooks/0/x')], ['.idata', words('CryptUnprotectData')]]));
 write('malware/injector.exe', program([['UPX1', noise('upx', 20000), true], ['.rdata', words('VirtualAllocEx', 'WriteProcessMemory', 'CreateRemoteThread')]]));
 write('malware/locker.exe', program([['.text', code, true], ['.rdata', wide('cmd.exe /c vssadmin.exe Delete Shadows /all /quiet', 'All your files have been encrypted')]]));
@@ -276,7 +279,9 @@ write('suspicious/unreadable.js', `// Written so that the sandbox can't read it,
     fs.mkdirSync(path.join(dir, 'in'));
     for (const [name, body] of files) { fs.mkdirSync(path.dirname(path.join(dir, 'in', name)), { recursive: true }); fs.writeFileSync(path.join(dir, 'in', name), body); }
     execFileSync(tool, rar ? ['a', '-idq', '-r', ...options, out, '.'] : ['a', '-bso0', '-bsp0', ...options, out, '.'], { cwd: path.join(dir, 'in') });
-    fs.copyFileSync(out, path.join(__dirname, to + '.sample'));
+    // The later parts of a split one get a "+" in front: they belong to the first, and have no verdict of their own.
+    const [folder, base] = to.split('/'), made = fs.readdirSync(dir).filter(n => n !== 'in').sort();
+    made.forEach((n, i) => fs.copyFileSync(path.join(dir, n), path.join(__dirname, folder, (i ? '+' : '') + (made.length > 1 ? n.replace('out', base.slice(0, base.lastIndexOf('.'))) : base) + '.sample')));
     fs.rmSync(dir, { recursive: true });
   };
   const grabber = ['setup.exe', sample('malware/grabber.exe')], photo = ['beach.jpg', sample('clean/photo.jpg')], text = ['notes.txt', 'Bring sunscreen.\r\n'];
@@ -290,17 +295,58 @@ write('suspicious/unreadable.js', `// Written so that the sandbox can't read it,
   make('malware/pictures.rar', [photo, ['sommer/f\u00f6to \u65e5\u672c.jpg', sample('malware/holiday.jpg')]], []);
   make('suspicious/locked.7z', [grabber], ['-p' + crypto.randomUUID()]);
   make('suspicious/locked.rar', [grabber], ['-p' + crypto.randomUUID()]);
-  make('suspicious/rare.7z', [grabber], ['-m0=ppmd']);
-  // RAR 4, which today's WinRAR no longer makes: one stored file.
-  const block = (type, flags, body, data = Buffer.alloc(0)) => {
+  make('malware/rare.7z', [grabber, text], ['-m0=ppmd']);
+  make('malware/older.7z', [grabber, text], ['-m0=bzip2']);
+  // 7-Zip can pack a ZIP in ways most scanners don't know.
+  make('malware/odd.zip', [grabber, text], ['-tzip', '-mm=lzma']);
+  make('suspicious/unknown.zip', [grabber, text], ['-tzip', '-mm=ppmd']);
+  const bulk = ['data.bin', noise('bulk', 9000)];
+  make('malware/pieces.7z', [bulk, grabber], ['-v4k']);
+  make('malware/volumes.rar', [bulk, grabber], ['-v4k', '-pinfected']);
+  // RAR 4, which today's WinRAR opens but no longer makes: one stored file, with and without a lock.
+  const oldKey = (password, salt) => {
+    const once = Buffer.concat([Buffer.from(password, 'utf16le'), salt]), sha = crypto.createHash('sha1'), start = Buffer.alloc(16), rounds = 1 << 18;
+    for (let i = 0; i < rounds; i++) {
+      sha.update(once).update(Buffer.from([i & 255, i >> 8 & 255, i >> 16]));
+      if (i % (rounds / 16) === 0) start[i / (rounds / 16)] = sha.copy().digest()[19];
+    }
+    return [sha.digest().subarray(0, 16).swap32(), start];
+  };
+  const oldLock = (data, password, salt) => {
+    const [key, start] = oldKey(password, salt), cipher = crypto.createCipheriv('aes-128-cbc', key, start).setAutoPadding(false);
+    return cipher.update(Buffer.concat([data, Buffer.alloc((16 - data.length % 16) % 16)]));
+  };
+  const block = (type, flags, body) => {
     const head = Buffer.alloc(7);
     head[2] = type; head.writeUInt16LE(flags, 3); head.writeUInt16LE(7 + body.length, 5);
     const whole = Buffer.concat([head, body]);
     whole.writeUInt16LE(zlib.crc32(whole.subarray(2)) & 0xffff);
-    return Buffer.concat([whole, data]);
+    return whole;
   };
-  const body = sample('malware/grabber.exe'), name = Buffer.from('tools\\setup.exe'), about = Buffer.alloc(25);
-  about.writeUInt32LE(body.length, 0); about.writeUInt32LE(body.length, 4); about[8] = 2; about.writeUInt32LE(zlib.crc32(body), 9);
-  about[17] = 20; about[18] = 0x30; about.writeUInt16LE(name.length, 19); about.writeUInt32LE(32, 21);
-  write('malware/old.rar', Buffer.concat([Buffer.from('Rar!\x1a\x07\0', 'latin1'), block(0x73, 0, Buffer.alloc(6)), block(0x74, 0x8000, Buffer.concat([about, name]), body), block(0x7b, 0x4000, Buffer.alloc(0))]));
+  const oldRar = (fileName, body, password = '', namesToo = false) => {
+    const salt = noise('salt' + fileName, 8), name = Buffer.from(fileName), about = Buffer.alloc(25), data = password ? oldLock(body, password, salt) : body;
+    about.writeUInt32LE(data.length, 0); about.writeUInt32LE(body.length, 4); about[8] = 2; about.writeUInt32LE(zlib.crc32(body), 9);
+    about[17] = password ? 29 : 20; about[18] = 0x30; about.writeUInt16LE(name.length, 19); about.writeUInt32LE(32, 21);
+    const hide = header => namesToo ? Buffer.concat([salt, oldLock(header, password, salt)]) : header;
+    return Buffer.concat([Buffer.from('Rar!\x1a\x07\0', 'latin1'), block(0x73, namesToo ? 0x80 : 0, Buffer.alloc(6)),
+      hide(block(0x74, 0x8000 | (password ? 0x404 : 0), Buffer.concat([about, name, password ? salt : Buffer.alloc(0)]))), data, hide(block(0x7b, 0x4000, Buffer.alloc(0)))]);
+  };
+  write('malware/old.rar', oldRar('tools\\setup.exe', sample('malware/grabber.exe')));
+  write('malware/old pass 9021.rar', oldRar('tools\\setup.exe', sample('malware/grabber.exe'), '9021'));
+  write('malware/older pass 9021.rar', oldRar('tools\\setup.exe', sample('malware/grabber.exe'), '9021', true));
+  write('suspicious/old locked.rar', oldRar('tools\\setup.exe', sample('malware/grabber.exe'), crypto.randomUUID().slice(0, 20)));
+  // Disc images, written by Windows: (1) short names, (2) long names, (4) UDF.
+  const disc = (to, files, kinds) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'samples-')), out = path.join(dir, 'out.iso');
+    for (const [name, body] of files) { fs.mkdirSync(path.dirname(path.join(dir, 'in', name)), { recursive: true }); fs.writeFileSync(path.join(dir, 'in', name), body); }
+    execFileSync('powershell', ['-NoProfile', '-Command', `
+      Add-Type -TypeDefinition 'using System;using System.IO;using System.Runtime.InteropServices;using System.Runtime.InteropServices.ComTypes;public class O{public static void Save(object o,string p){var s=(IStream)o;using(var f=File.Create(p)){var b=new byte[65536];var n=Marshal.AllocHGlobal(4);do{s.Read(b,b.Length,n);f.Write(b,0,Marshal.ReadInt32(n));}while(Marshal.ReadInt32(n)>0);}}}'
+      $i = New-Object -ComObject IMAPI2FS.MsftFileSystemImage; $i.FileSystemsToCreate = ${kinds}; $i.VolumeName = 'SAMPLE'
+      $i.Root.AddTree('${path.join(dir, 'in')}', $false); [O]::Save($i.CreateResultImage().ImageStream, '${out}')`]);
+    fs.copyFileSync(out, path.join(__dirname, to + '.sample'));
+    fs.rmSync(dir, { recursive: true });
+  };
+  disc('clean/photos.iso', [photo, text], 3);
+  disc('malware/Scan 2026.iso', [['Document.lnk', 'L'], ['bin/tool.dat', sample('malware/injector.exe')]], 7);
+  disc('malware/invoice.img', [['Invoice.exe', sample('malware/locker.exe')]], 4);
 }

@@ -30,6 +30,10 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  await ask('unlock',P+'|Correct-Horse');await wait(300);await idle();check('the right one shows what is inside',(await about()).some(h=>h.inside==='setup.exe'&&h.score>=5));
  check('the password is not kept',!fs.readdirSync(process.env.LOCALAPPDATA+'/fangscan').some(f=>f.endsWith('.txt')&&fs.readFileSync(process.env.LOCALAPPDATA+'/fangscan/'+f,'utf8').includes('Correct-Horse')));
  check('unlocks only what it listed',(await ask('unlock','C:\\Windows\\win.ini|x')).status===404);
+ const M=H+'malware/',split=async()=>(await ask('hits')).hits.filter(h=>h.path.includes('pieces.7z'));
+ for(const n of ['+pieces.7z.003','+pieces.7z.002'])fs.copyFileSync(M+n+'.sample',W+n.slice(1));await wait(4000);await idle();check('parts of a split archive without the first are left alone',(await split()).length===0);
+ fs.copyFileSync(M+'pieces.7z.001.sample',W+'pieces.7z.001');check('with the first one it is opened',await until(async()=>(await split()).some(h=>h.inside==='setup.exe')));await idle();
+ fs.copyFileSync(M+'+pieces.7z.002.sample',W+'pieces.7z.002');await wait(4000);await idle();check('and reported once, whichever part is new ('+(await split()).length+')',(await split()).length===1&&(await split())[0].path.endsWith('.001'));
  for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
  await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
 })();

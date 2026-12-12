@@ -1,13 +1,15 @@
-//! Reads the list of files in a RAR, opens locked ones, and lets Windows' own tar.exe do the unpacking.
+//! Reads RAR files, locked and split ones too. Those of today (RAR 5) are unpacked by unrar.rs.
 //!
-//! tar.exe silently leaves out files with letters it doesn't know in their names, which malware could use to hide. So it
-//! gets a copy of the archive in which every file is just a number, nothing is locked and nothing else is left to read.
-//! It runs as a process of its own and only sends back bytes, so no unpacked file is written to disk.
+//! The older RAR 4 goes to Windows' own tar.exe. That silently leaves out files with letters it doesn't know in their
+//! names, which malware could use to hide. So it gets a copy of the archive in which every file is just a number, nothing
+//! is locked or split, and nothing else is left to read. It runs as a process of its own and only sends back bytes, so
+//! no unpacked file is written to disk.
 
-use crate::archive::{Fault, clean, piece};
+use crate::archive::{Fault, Source, clean, piece};
 use crate::decrypt;
+use crate::unrar::Unpacker;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,8 +21,6 @@ pub struct Archive {
     pub items: Vec<Item>,
     /// Each file builds on the ones before it, so none can be left out.
     pub solid: bool,
-    /// One piece of a set: files can start or end in another one.
-    pub partial: bool,
     old: bool,
 }
 
@@ -28,41 +28,64 @@ pub struct Item {
     pub name: String,
     pub size: u64,
     pub locked: bool,
+    /// False if a part of it is in a file that isn't there.
+    pub whole: bool,
     lock: Option<Lock>,
-    at: u64,
-    pub packed: u64,
+    /// Where its packed data is, in order.
+    parts: Vec<(u64, u64)>,
     stored: bool,
-    /// What the copy needs to repeat: for RAR 5 the fields between the size and the name, else the whole header.
+    crc: Option<u32>,
+    /// How it was packed, in RAR 5's own numbers.
+    method: u64,
+    /// For RAR 4: its header.
     header: Vec<u8>,
 }
 
+impl Item {
+    pub fn packed(&self) -> u64 {
+        self.parts.iter().map(|p| p.1).fold(0, u64::saturating_add)
+    }
+}
+
 #[derive(Clone)]
-struct Lock {
-    /// The number of rounds that turn the password into a key, as a power of 2.
-    rounds: u8,
-    salt: [u8; 16],
-    start: [u8; 16],
-    check: Option<[u8; 8]>,
+enum Lock {
+    New {
+        /// The number of rounds that turn the password into a key, as a power of 2.
+        rounds: u8,
+        salt: [u8; 16],
+        start: [u8; 16],
+        check: Option<[u8; 8]>,
+    },
+    Old(Vec<u8>),
 }
 
 const OLD: &[u8] = b"Rar!\x1a\x07\x00";
 const NEW: &[u8] = b"Rar!\x1a\x07\x01\x00";
 const MAX_FILES: usize = 50_000;
 const MAX_HEADER: u64 = 2 << 20;
-/// The biggest copy for tar.exe.
-const MAX_COPY: u64 = 1 << 30;
+/// The most packed data that is read for one file, or copied for tar.exe.
+const MAX_PACKED: u64 = 512 << 20;
+/// The most that is unpacked on the way to the files that are wanted.
+const MAX_SOLID: u64 = 1 << 30;
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Reads the list of files. `Fault::Locked` if even the names need a (different) password.
-pub fn read(file: &mut File, password: Option<&str>) -> Result<Archive, Fault> {
-    let start = piece(file, 0, 8).ok_or(Fault::Broken)?;
-    if start.starts_with(NEW) {
-        read_new(file, password)
-    } else if start.starts_with(OLD) {
-        read_old(file)
-    } else {
-        Err(Fault::Broken)
+pub fn read(source: &mut Source, password: Option<&str>) -> Result<Archive, Fault> {
+    let start = piece(source, 0, 8).ok_or(Fault::Broken)?;
+    let old = !start.starts_with(NEW);
+    let mut archive = Archive { items: Vec::new(), solid: false, old };
+    // Each part of a split archive has a start and an end of its own.
+    for i in 0..source.starts.len() - 1 {
+        let (from, to) = (source.starts[i], source.starts[i + 1]);
+        let read = if old { archive.read_old(source, from, to, password) } else { archive.read_new(source, from, to, password) };
+        match read {
+            // What the first parts say still holds if a later one is damaged.
+            Err(fault) if i == 0 || fault == Fault::Locked => return Err(fault),
+            Err(_) => break,
+            Ok(()) => {}
+        }
     }
+    Ok(archive)
 }
 
 /// A number in pieces of 7 bits, lowest first.
@@ -77,14 +100,6 @@ fn number(data: &mut &[u8]) -> Option<u64> {
         }
     }
     None
-}
-
-fn put(out: &mut Vec<u8>, mut value: u64) {
-    while value >= 0x80 {
-        out.push(value as u8 | 0x80);
-        value >>= 7;
-    }
-    out.push(value as u8);
 }
 
 fn take<'a>(data: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
@@ -105,68 +120,42 @@ impl Lock {
         let salt = take(d, 16)?.try_into().ok()?;
         let start = if of_file { take(d, 16)?.try_into().ok()? } else { [0; 16] };
         let check = if checked { Some(take(d, 8)?.try_into().ok()?) } else { None };
-        Some(Lock { rounds, salt, start, check })
+        Some(Lock::New { rounds, salt, start, check })
     }
 
-    /// The key, unless the password is wrong.
-    fn key(&self, password: &str) -> Option<[u8; 32]> {
-        if self.rounds > 20 {
+    /// The key and start value, unless the password is known to be wrong.
+    fn key(&self, password: &str) -> Option<(Vec<u8>, [u8; 16])> {
+        let (rounds, salt, start, check) = match self {
+            Lock::New { rounds, salt, start, check } => (*rounds, salt, start, check),
+            Lock::Old(salt) => {
+                let (key, start) = decrypt::old_rar_key(password, salt);
+                return Some((key.to_vec(), start));
+            }
+        };
+        if rounds > 20 {
             return None; // would take minutes
         }
-        let rounds = 1u64 << self.rounds;
-        if let Some(check) = self.check {
-            let long = decrypt::pbkdf2_sha256(password.as_bytes(), &self.salt, rounds + 32)?;
+        let rounds = 1u64 << rounds;
+        if let Some(check) = check {
+            let long = decrypt::pbkdf2_sha256(password.as_bytes(), salt, rounds + 32)?;
             let mut folded = [0; 8];
             long.iter().enumerate().for_each(|(i, b)| folded[i % 8] ^= b);
-            if folded != check {
+            if folded != *check {
                 return None;
             }
         }
-        decrypt::pbkdf2_sha256(password.as_bytes(), &self.salt, rounds)
+        Some((decrypt::pbkdf2_sha256(password.as_bytes(), salt, rounds)?.to_vec(), *start))
+    }
+
+    fn salt(&self) -> &[u8] {
+        match self {
+            Lock::New { salt, .. } => salt,
+            Lock::Old(salt) => salt,
+        }
     }
 }
 
-/// Whether the password fits. True if the archive doesn't say: then only unpacking can tell.
-pub fn fits(item: &Item, password: &str) -> bool {
-    item.lock.as_ref().is_some_and(|lock| lock.key(password).is_some())
-}
-
-fn read_new(file: &mut File, password: Option<&str>) -> Result<Archive, Fault> {
-    let length = file.metadata().map_err(|_| Fault::Broken)?.len();
-    let mut archive = Archive { items: Vec::new(), solid: false, partial: false, old: false };
-    let mut key: Option<[u8; 32]> = None;
-    let mut at = NEW.len() as u64;
-    while at < length && archive.items.len() < MAX_FILES {
-        // A locked list has its own start value before every header.
-        let (header, next) = match &key {
-            None => plain_header(file, at),
-            Some(key) => locked_header(file, at, key),
-        }
-        .ok_or(if key.is_some() { Fault::Locked } else { Fault::Broken })?;
-        let Header { kind, flags, data: data_size, body: mut d, extra } = split(&header).ok_or(Fault::Broken)?;
-        archive.partial |= kind == 2 && flags & 0x18 != 0;
-        match kind {
-            1 => {
-                let flags = number(&mut d).ok_or(Fault::Broken)?;
-                archive.solid = flags & 4 != 0;
-                archive.partial |= flags & 1 != 0;
-            }
-            2 => {
-                if let Some(item) = new_item(d, extra, next, data_size).ok_or(Fault::Broken)? {
-                    archive.items.push(item);
-                }
-            }
-            4 => {
-                let lock = Lock::read(d, false).ok_or(Fault::Locked)?;
-                key = Some(password.and_then(|p| lock.key(p)).ok_or(Fault::Locked)?);
-            }
-            5 => break,
-            _ => {}
-        }
-        at = next.checked_add(data_size).ok_or(Fault::Broken)?;
-    }
-    Ok(archive)
-}
+// ---------- RAR 5 ----------
 
 struct Header<'a> {
     kind: u64,
@@ -187,43 +176,42 @@ fn split(mut d: &[u8]) -> Option<Header<'_>> {
 }
 
 /// A header without its checksum and size, and where it ends.
-fn plain_header(file: &mut File, at: u64) -> Option<(Vec<u8>, u64)> {
-    let start = piece(file, at, 4 + 10)?;
+fn plain_header(source: &mut Source, at: u64) -> Option<(Vec<u8>, u64)> {
+    let start = piece(source, at, 4 + 10)?;
     let mut rest = start.get(4..)?;
     let before = rest.len();
     let size = number(&mut rest).filter(|&s| s > 0 && s <= MAX_HEADER)?;
     let from = at + 4 + (before - rest.len()) as u64;
-    let header = piece(file, from, size).filter(|h| h.len() as u64 == size)?;
+    let header = piece(source, from, size).filter(|h| h.len() as u64 == size)?;
     let mut checked = start[4..4 + before - rest.len()].to_vec();
     checked.extend(&header);
     (decrypt::crc32(&checked).to_le_bytes() == start[..4]).then_some((header, from + size))
 }
 
-fn locked_header(file: &mut File, at: u64, key: &[u8; 32]) -> Option<(Vec<u8>, u64)> {
-    let start = piece(file, at, 32)?;
+fn locked_header(source: &mut Source, at: u64, key: &[u8]) -> Option<(Vec<u8>, u64)> {
+    let start = piece(source, at, 32)?;
     let first = decrypt::aes_blocks(key, start.get(..16)?, start.get(16..32)?)?;
     let mut rest = &first[4..];
     let size = number(&mut rest).filter(|&s| s > 0 && s <= MAX_HEADER)?;
     let whole = (16 - rest.len()) as u64 + size;
     let blocks = whole.div_ceil(16) * 16;
-    let plain = decrypt::aes_blocks(key, &start[..16], &piece(file, at + 16, blocks).filter(|b| b.len() as u64 == blocks)?)?;
+    let plain = decrypt::aes_blocks(key, &start[..16], &piece(source, at + 16, blocks).filter(|b| b.len() as u64 == blocks)?)?;
     let plain = &plain[..whole as usize];
     (decrypt::crc32(&plain[4..]).to_le_bytes() == plain[..4]).then(|| (plain[16 - rest.len()..].to_vec(), at + 16 + blocks))
 }
 
 /// A file. None inside for folders and links, which hold nothing.
-fn new_item(mut d: &[u8], mut extra: &[u8], at: u64, packed: u64) -> Option<Option<Item>> {
+fn new_item(mut d: &[u8], mut extra: &[u8], part: (u64, u64)) -> Option<Option<Item>> {
     let d = &mut d;
     let flags = number(d)?;
     let size = number(d)?;
-    let attributes = number(d)?;
+    number(d)?; // attributes
     if flags & 2 != 0 {
         take(d, 4)?; // when it was changed
     }
-    if flags & 4 != 0 {
-        take(d, 4)?; // its checksum, which is scrambled if the file is locked
-    }
-    let (method, system) = (number(d)?, number(d)?);
+    let mut crc = if flags & 4 != 0 { Some(u32::from_le_bytes(take(d, 4)?.try_into().ok()?)) } else { None };
+    let method = number(d)?;
+    number(d)?; // the system it was made on
     let length = usize::try_from(number(d)?).ok()?;
     let name = clean(&String::from_utf8_lossy(take(d, length)?));
     let (mut lock, mut locked, mut link) = (None, false, false);
@@ -231,65 +219,144 @@ fn new_item(mut d: &[u8], mut extra: &[u8], at: u64, packed: u64) -> Option<Opti
         let size = usize::try_from(number(&mut extra)?).ok()?;
         let mut record = take(&mut extra, size)?;
         match number(&mut record)? {
-            1 => (lock, locked) = (Lock::read(record, true), true),
+            // The checksum of a locked file is scrambled, not to give anything away.
+            1 => (lock, locked, crc) = (Lock::read(record, true), true, None),
             5 => link = true,
             _ => {}
         }
     }
-    let mut header = Vec::new();
-    [attributes, method, system].into_iter().for_each(|n| put(&mut header, n));
-    // Without a size, tar.exe can't tell where one file ends and the next begins.
-    let usable = flags & 8 == 0;
-    let item = Item { name, size: if usable { size } else { u64::MAX }, locked, lock, at, packed, stored: method >> 7 & 7 == 0, header };
+    let size = if flags & 8 == 0 { size } else { u64::MAX }; // it doesn't say
+    let item = Item { name, size, locked, whole: true, lock, parts: vec![part], stored: method >> 7 & 7 == 0, crc, method, header: Vec::new() };
     Some((flags & 1 == 0 && !link).then_some(item))
 }
 
-/// RAR 4 and older. Locked ones stay locked: WinRAR hasn't made them for years.
-fn read_old(file: &mut File) -> Result<Archive, Fault> {
-    let length = file.metadata().map_err(|_| Fault::Broken)?.len();
-    let mut archive = Archive { items: Vec::new(), solid: false, partial: false, old: true };
-    let mut at = OLD.len() as u64;
-    while at + 7 <= length && archive.items.len() < MAX_FILES {
-        let start = piece(file, at, 7).filter(|s| s.len() == 7).ok_or(Fault::Broken)?;
-        let (kind, flags, size) = (start[2], u16::from_le_bytes([start[3], start[4]]), u64::from(u16::from_le_bytes([start[5], start[6]])));
-        let header = piece(file, at, size).filter(|h| size >= 7 && h.len() as u64 == size).ok_or(Fault::Broken)?;
-        if decrypt::crc32(&header[2..]) as u16 != u16::from_le_bytes([start[0], start[1]]) {
+impl Archive {
+    /// Adds a file, or its next part if it `goes_on` from the part of the archive before.
+    fn add(&mut self, item: Option<Item>, goes_on: bool, unfinished: bool) {
+        let Some(mut item) = item else { return };
+        item.whole = !unfinished && !goes_on;
+        if let Some(last) = self.items.last_mut().filter(|last| goes_on && !last.whole && last.name == item.name) {
+            last.parts.append(&mut item.parts);
+            last.whole = !unfinished;
+            last.crc = item.crc; // only the last part has that of the whole file
+        } else {
+            self.items.push(item);
+        }
+    }
+
+    fn read_new(&mut self, source: &mut Source, from: u64, to: u64, password: Option<&str>) -> Result<(), Fault> {
+        if piece(source, from, 8).as_deref() != Some(NEW) {
             return Err(Fault::Broken);
         }
-        let long = |at: usize| header.get(at..at + 4).map_or(0, |b| u64::from(u32::from_le_bytes(b.try_into().unwrap())));
-        let mut data = if flags & 0x8000 != 0 { long(7) } else { 0 };
-        match kind {
-            0x73 => {
-                archive.partial = flags & 1 != 0;
-                archive.solid = flags & 8 != 0;
-                if flags & 0x80 != 0 {
-                    return Err(Fault::Locked);
-                }
+        let mut key: Option<Vec<u8>> = None;
+        let mut at = from + NEW.len() as u64;
+        while at < to && self.items.len() < MAX_FILES {
+            // A locked list has its own start value before every header.
+            let (header, next) = match &key {
+                None => plain_header(source, at),
+                Some(key) => locked_header(source, at, key),
             }
-            0x74 => {
-                let mut size = long(11);
-                let mut name_at = 32;
-                if flags & 0x100 != 0 {
-                    data |= long(32) << 32;
-                    size |= long(36) << 32;
-                    name_at = 40;
+            .ok_or(if key.is_some() { Fault::Locked } else { Fault::Broken })?;
+            let Header { kind, flags, data, body: mut d, extra } = split(&header).ok_or(Fault::Broken)?;
+            match kind {
+                1 => self.solid = number(&mut d).ok_or(Fault::Broken)? & 4 != 0,
+                2 => self.add(new_item(d, extra, (next, data)).ok_or(Fault::Broken)?, flags & 8 != 0, flags & 0x10 != 0),
+                4 => {
+                    let lock = Lock::read(d, false).ok_or(Fault::Locked)?;
+                    key = Some(password.and_then(|p| lock.key(p)).ok_or(Fault::Locked)?.0);
                 }
-                let length = header.get(26..28).map_or(0, |b| usize::from(u16::from_le_bytes([b[0], b[1]])));
-                let name = header.get(name_at..name_at + length).ok_or(Fault::Broken)?;
-                archive.partial |= flags & 3 != 0;
-                // Folders have all three of these bits.
-                if flags & 0xe0 != 0xe0 {
-                    let name = clean(&old_name(name, flags & 0x200 != 0));
-                    let item = Item { name, size, locked: flags & 4 != 0, lock: None, at: at + header.len() as u64, packed: data, stored: header[25] == 0x30, header };
-                    archive.items.push(item);
-                }
+                5 => break,
+                _ => {}
             }
-            0x7b => break,
-            _ => {}
+            at = next.checked_add(data).ok_or(Fault::Broken)?;
         }
-        at = at.checked_add(size).and_then(|a| a.checked_add(data)).ok_or(Fault::Broken)?;
+        Ok(())
     }
-    Ok(archive)
+
+    // ---------- RAR 4 ----------
+
+    fn read_old(&mut self, source: &mut Source, from: u64, to: u64, password: Option<&str>) -> Result<(), Fault> {
+        if piece(source, from, 7).as_deref() != Some(OLD) {
+            return Err(Fault::Broken);
+        }
+        let mut at = from + OLD.len() as u64;
+        let (mut secret, mut known) = (false, None);
+        while at + 7 <= to && self.items.len() < MAX_FILES {
+            let (header, next) = if secret { old_locked_header(source, at, password.ok_or(Fault::Locked)?, &mut known).ok_or(Fault::Locked)? } else { old_plain_header(source, at).ok_or(Fault::Broken)? };
+            let flags = u16::from_le_bytes([header[3], header[4]]);
+            let long = |at: usize| header.get(at..at + 4).map_or(0, |b| u64::from(u32::from_le_bytes(b.try_into().unwrap())));
+            let mut data = if flags & 0x8000 != 0 { long(7) } else { 0 };
+            match header[2] {
+                0x73 => {
+                    self.solid = flags & 8 != 0;
+                    secret = flags & 0x80 != 0;
+                    if secret && password.is_none() {
+                        return Err(Fault::Locked);
+                    }
+                }
+                0x74 => {
+                    let mut size = long(11);
+                    let mut name_at = 32;
+                    if flags & 0x100 != 0 {
+                        data |= long(32) << 32;
+                        size |= long(36) << 32;
+                        name_at = 40;
+                    }
+                    let length = header.get(26..28).map_or(0, |b| usize::from(u16::from_le_bytes([b[0], b[1]])));
+                    let name = header.get(name_at..name_at + length).ok_or(Fault::Broken)?;
+                    let salt = if flags & 0x400 != 0 { header.get(name_at + length..name_at + length + 8).ok_or(Fault::Broken)? } else { &[] };
+                    let locked = flags & 4 != 0;
+                    // Folders have all three of these bits.
+                    let item = (flags & 0xe0 != 0xe0).then(|| Item {
+                        name: clean(&old_name(name, flags & 0x200 != 0)),
+                        size,
+                        locked,
+                        whole: true,
+                        // Files from before 2002 were locked in a weaker way.
+                        lock: (locked && header[24] >= 29).then(|| Lock::Old(salt.to_vec())),
+                        parts: vec![(next, data)],
+                        stored: header[25] == 0x30,
+                        crc: Some(long(16) as u32),
+                        method: 0,
+                        header: header.clone(),
+                    });
+                    self.add(item, flags & 1 != 0, flags & 2 != 0);
+                }
+                0x7b => break,
+                _ => {}
+            }
+            at = next.checked_add(data).ok_or(Fault::Broken)?;
+        }
+        Ok(())
+    }
+}
+
+fn old_checked(header: &[u8]) -> bool {
+    decrypt::crc32(&header[2..]) as u16 == u16::from_le_bytes([header[0], header[1]])
+}
+
+fn old_plain_header(source: &mut Source, at: u64) -> Option<(Vec<u8>, u64)> {
+    let start = piece(source, at, 7).filter(|s| s.len() == 7)?;
+    let size = u64::from(u16::from_le_bytes([start[5], start[6]]));
+    let header = piece(source, at, size).filter(|h| size >= 7 && h.len() as u64 == size)?;
+    old_checked(&header).then_some((header, at + size))
+}
+
+type OldKey = (Vec<u8>, ([u8; 16], [u8; 16]));
+
+/// Each header has a salt of its own in front, though it is usually the same one.
+fn old_locked_header(source: &mut Source, at: u64, password: &str, known: &mut Option<OldKey>) -> Option<(Vec<u8>, u64)> {
+    let salt = piece(source, at, 8).filter(|s| s.len() == 8)?;
+    if known.as_ref().is_none_or(|k| k.0 != salt) {
+        *known = Some((salt.clone(), decrypt::old_rar_key(password, &salt)));
+    }
+    let (key, start) = known.as_ref()?.1;
+    let first = decrypt::aes_blocks(&key, &start, &piece(source, at + 8, 16).filter(|b| b.len() == 16)?)?;
+    let size = u16::from_le_bytes([first[5], first[6]]);
+    let blocks = u64::from(size).div_ceil(16) * 16;
+    let mut header = decrypt::aes_blocks(&key, &start, &piece(source, at + 8, blocks).filter(|b| b.len() as u64 == blocks)?)?;
+    header.truncate(size.into());
+    (size >= 7 && old_checked(&header)).then_some((header, at + 8 + blocks))
 }
 
 /// A name in plain letters, after which a packed form can follow with the ones that don't fit in there.
@@ -329,19 +396,102 @@ fn old_name(raw: &[u8], packed: bool) -> String {
 
 // ---------- unpacking ----------
 
+/// Files usually share their salt, and turning a password into a key is slow on purpose.
+type Known = Option<(Vec<u8>, (Vec<u8>, [u8; 16]))>;
+
 impl Archive {
-    /// Unpacks the files that `pick` chooses, in order, and hands over each one's number and contents. The ones it
-    /// doesn't choose are passed over, though in a solid archive they are still unpacked. `temp` is for the copy.
-    pub fn unpack(&self, file: &mut File, pick: &[bool], password: Option<&str>, temp: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8])) {
-        let last = pick.iter().rposition(|&p| p).map_or(0, |l| l + 1);
-        let used: Vec<usize> = (0..last).filter(|&i| pick[i] || self.solid).collect();
-        if used.iter().map(|&i| self.items[i].packed).fold(0, u64::saturating_add) <= MAX_COPY && self.copy(file, &used, password, temp).is_some() {
-            self.run_tar(&used, pick, temp, time, each);
+    /// Whether the password opens file number `i`.
+    pub fn opens(&self, source: &mut Source, i: usize, password: &str, temp: &Path) -> bool {
+        let Some(lock) = &self.items[i].lock else { return false };
+        if let Lock::New { check: Some(_), .. } = lock {
+            return lock.key(password).is_some();
         }
-        let _ = std::fs::remove_file(temp);
+        // It doesn't say, so only unpacking can tell.
+        let (mut pick, mut opened) = (vec![false; self.items.len()], false);
+        pick[i] = true;
+        self.unpack(source, &pick, Some(password), temp, Duration::from_secs(10), &mut |_, _| opened = true);
+        opened
     }
 
-    fn run_tar(&self, used: &[usize], pick: &[bool], copy: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8])) {
+    /// Unpacks the files that `pick` chooses, in order, and hands over each one's number and contents. The ones it
+    /// doesn't choose are passed over, though in a solid archive they are still unpacked. `temp` is for tar.exe.
+    pub fn unpack(&self, source: &mut Source, pick: &[bool], password: Option<&str>, temp: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8])) {
+        let last = pick.iter().rposition(|&p| p).map_or(0, |l| l + 1);
+        let used: Vec<usize> = (0..last).filter(|&i| pick[i] || self.solid).collect();
+        let mut each = |i: usize, data: &[u8]| {
+            let right = self.items[i].crc.is_none_or(|crc| crc == decrypt::crc32(data));
+            if right && pick[i] {
+                each(i, data);
+            }
+            right
+        };
+        if !self.old {
+            self.unpack_new(source, &used, password, time, &mut each);
+        } else {
+            if self.copy(source, &used, password, temp).is_some() {
+                self.run_tar(&used, temp, time, &mut each);
+            }
+            let _ = std::fs::remove_file(temp);
+        }
+    }
+
+    /// The packed data of a file, unlocked.
+    fn data(&self, source: &mut Source, i: usize, password: Option<&str>, known: &mut Known) -> Option<Vec<u8>> {
+        let item = &self.items[i];
+        if !item.whole || item.size == u64::MAX || item.packed() > MAX_PACKED {
+            return None;
+        }
+        let mut data = Vec::new();
+        for &(at, size) in &item.parts {
+            data.extend(piece(source, at, size).filter(|d| d.len() as u64 == size)?);
+        }
+        if item.locked {
+            let lock = item.lock.as_ref()?;
+            if known.as_ref().is_none_or(|k| k.0 != lock.salt()) {
+                *known = Some((lock.salt().to_vec(), lock.key(password?)?));
+            }
+            let (key, start) = &known.as_ref()?.1;
+            // RAR 5 gives each file a start value of its own.
+            let start = if let Lock::New { start, .. } = lock { start } else { start };
+            data.truncate(data.len() / 16 * 16);
+            data = decrypt::aes_blocks(key, start, &data)?;
+        }
+        if item.stored {
+            data.truncate(item.size as usize);
+        }
+        Some(data)
+    }
+
+    fn unpack_new(&self, source: &mut Source, used: &[usize], password: Option<&str>, time: Duration, each: &mut dyn FnMut(usize, &[u8]) -> bool) {
+        let (start, mut known, mut unpacker, mut total) = (Instant::now(), None, Unpacker::default(), 0u64);
+        for &i in used {
+            let item = &self.items[i];
+            total = total.saturating_add(item.size);
+            if total > MAX_SOLID && self.solid || start.elapsed() > time {
+                return;
+            }
+            let unpacked = self.data(source, i, password, &mut known).and_then(|data| {
+                if item.stored {
+                    return (data.len() as u64 == item.size).then_some(data);
+                }
+                if item.method & 0x40 == 0 {
+                    unpacker = Unpacker::default(); // starts afresh
+                }
+                let (large, power) = (item.method & 0x3f == 1, item.method >> 10 & 0x1f);
+                let dictionary = (0x2_0000u64 << power).saturating_add((0x1000u64 << power) * if large { item.method >> 15 & 0x1f } else { 0 });
+                if item.method & 0x3f > 1 {
+                    return None; // a version after this one
+                }
+                unpacker.unpack(&data, item.size as usize, usize::try_from(dictionary).ok()?, large)
+            });
+            // In a solid archive, nothing after a damaged file can be right.
+            if !unpacked.is_some_and(|data| each(i, &data)) && self.solid {
+                return;
+            }
+        }
+    }
+
+    fn run_tar(&self, used: &[usize], copy: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8]) -> bool) {
         let Ok(copy) = File::open(copy) else { return };
         let tar = std::env::var_os("SystemRoot").map_or("C:\\Windows".into(), std::path::PathBuf::from).join("System32").join("tar.exe");
         let started = Command::new(tar).args(["-xOf", "-"]).creation_flags(NO_WINDOW).stdin(copy).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
@@ -358,18 +508,9 @@ impl Archive {
             });
             // It writes the files one after the other, so their sizes tell them apart.
             for &i in used {
+                let mut data = Vec::new();
                 let size = self.items[i].size;
-                let whole = if pick[i] {
-                    let mut data = Vec::new();
-                    let whole = (&mut from).take(size).read_to_end(&mut data).is_ok() && data.len() as u64 == size;
-                    if whole {
-                        each(i, &data);
-                    }
-                    whole
-                } else {
-                    std::io::copy(&mut (&mut from).take(size), &mut std::io::sink()).is_ok_and(|n| n == size)
-                };
-                if !whole {
+                if size > MAX_PACKED || (&mut from).take(size).read_to_end(&mut data).is_err() || data.len() as u64 != size || !each(i, &data) {
                     break;
                 }
             }
@@ -378,102 +519,36 @@ impl Archive {
         let _ = child.lock().unwrap().wait();
     }
 
-    /// Writes the archive again, with only the files in `used`, named after their number and unlocked.
-    fn copy(&self, file: &mut File, used: &[usize], password: Option<&str>, to: &Path) -> Option<()> {
-        let mut out = File::create(to).ok()?;
-        let mut made = if self.old { OLD.to_vec() } else { NEW.to_vec() };
-        if self.old {
-            made.extend(old_header(&[0, 0, 0x73, if self.solid { 8 } else { 0 }, 0, 13, 0, 0, 0, 0, 0, 0, 0]));
-        } else {
-            made.extend(new_header(&[1, 0, if self.solid { 4 } else { 0 }]));
-        }
-        // Files usually share their salt, and turning a password into a key is slow on purpose.
-        let mut known: Option<([u8; 16], [u8; 32])> = None;
-        for &i in used {
-            let item = &self.items[i];
-            if item.size == u64::MAX {
-                return None;
-            }
-            let open = if item.locked {
-                let lock = item.lock.as_ref()?;
-                let key = match known {
-                    Some((salt, key)) if salt == lock.salt => key,
-                    _ => lock.key(password?)?,
-                };
-                known = Some((lock.salt, key));
-                if item.packed > 256 << 20 || item.packed % 16 != 0 {
-                    return None;
-                }
-                let mut data = decrypt::aes_blocks(&key, &lock.start, &piece(file, item.at, item.packed)?)?;
-                if item.stored {
-                    data.truncate(item.size as usize);
-                } else {
-                    data.truncate(packed_end(&data)?);
-                }
-                Some(data)
-            } else {
-                None
-            };
-            let packed = open.as_ref().map_or(item.packed, |d| d.len() as u64);
-            let name = i.to_string();
-            if self.old {
-                let start = if item.header[4] & 1 != 0 { 40 } else { 32 };
-                let mut h = item.header[..start].to_vec();
-                // No salt, no packed name, no dates after the name.
-                let flags = u16::from_le_bytes([h[3], h[4]]) & !(0x400 | 0x200 | 0x1000 | 0x04);
-                h[3..5].copy_from_slice(&flags.to_le_bytes());
-                h[5..7].copy_from_slice(&((start + name.len()) as u16).to_le_bytes());
-                h[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
-                h.extend(name.as_bytes());
-                made.extend(old_header(&h));
-            } else {
-                let mut h = vec![2, 2];
-                put(&mut h, packed);
-                put(&mut h, 0); // no date, no checksum
-                put(&mut h, item.size);
-                h.extend(&item.header);
-                put(&mut h, name.len() as u64);
-                h.extend(name.as_bytes());
-                made.extend(new_header(&h));
-            }
-            if let Some(data) = open {
-                made.extend(data);
-            } else {
-                out.write_all(&std::mem::take(&mut made)).ok()?;
-                file.seek(SeekFrom::Start(item.at)).ok()?;
-                std::io::copy(&mut file.take(item.packed), &mut out).ok().filter(|&n| n == item.packed)?;
-            }
-        }
-        made.extend(if self.old { old_header(&[0, 0, 0x7b, 0, 0x40, 7, 0]) } else { new_header(&[5, 0, 0]) });
-        out.write_all(&made).ok()
-    }
-}
-
-/// Where packed data really ends: locking fills it up to whole blocks of 16, which tar.exe would take for more data.
-/// Also where a wrong password shows, if the archive has no check for it.
-fn packed_end(data: &[u8]) -> Option<usize> {
-    let mut at = 0;
-    loop {
-        let flags = *data.get(at)?;
-        let bytes = usize::from(flags >> 3 & 3) + 1;
-        let size = data.get(at + 2..at + 2 + bytes).filter(|_| bytes < 4)?;
-        if size.iter().fold(0x5a ^ flags, |sum, b| sum ^ b) != data[at + 1] {
+    /// Writes the archive again for tar.exe, with only the files in `used`, named after their number and unlocked.
+    fn copy(&self, source: &mut Source, used: &[usize], password: Option<&str>, to: &Path) -> Option<()> {
+        if used.iter().map(|&i| self.items[i].packed()).fold(0, u64::saturating_add) > MAX_PACKED {
             return None;
         }
-        at += 2 + bytes + size.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b));
-        if flags & 0x40 != 0 {
-            return (at <= data.len()).then_some(at);
+        let mut out = File::create(to).ok()?;
+        out.write_all(OLD).ok()?;
+        out.write_all(&old_header(&[0, 0, 0x73, if self.solid { 8 } else { 0 }, 0, 13, 0, 0, 0, 0, 0, 0, 0])).ok()?;
+        let mut known = None;
+        for &i in used {
+            let data = self.data(source, i, password, &mut known)?;
+            let (item, name) = (&self.items[i], i.to_string());
+            let start = if item.header[4] & 1 != 0 { 40 } else { 32 };
+            let mut h = item.header.get(..start)?.to_vec();
+            // Not split, not locked, no salt, no packed name, no dates after the name.
+            let flags = u16::from_le_bytes([h[3], h[4]]) & !(0x1000 | 0x400 | 0x200 | 0x07);
+            h[3..5].copy_from_slice(&flags.to_le_bytes());
+            h[5..7].copy_from_slice(&((start + name.len()) as u16).to_le_bytes());
+            h[7..11].copy_from_slice(&(data.len() as u32).to_le_bytes());
+            h[16..20].copy_from_slice(&item.crc?.to_le_bytes());
+            h[26..28].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            if start == 40 {
+                h[32..36].fill(0);
+            }
+            h.extend(name.as_bytes());
+            out.write_all(&old_header(&h)).ok()?;
+            out.write_all(&data).ok()?;
         }
+        out.write_all(&old_header(&[0, 0, 0x7b, 0, 0x40, 7, 0])).ok()
     }
-}
-
-fn new_header(body: &[u8]) -> Vec<u8> {
-    let mut sized = Vec::new();
-    put(&mut sized, body.len() as u64);
-    sized.extend(body);
-    let mut out = decrypt::crc32(&sized).to_le_bytes().to_vec();
-    out.extend(sized);
-    out
 }
 
 fn old_header(whole: &[u8]) -> Vec<u8> {
@@ -499,12 +574,8 @@ mod tests {
     }
 
     #[test]
-    fn numbers_go_round() {
-        for n in [0, 127, 128, 300, 1 << 40] {
-            let mut out = Vec::new();
-            put(&mut out, n);
-            assert_eq!(number(&mut out.as_slice()), Some(n));
-        }
+    fn numbers_end() {
+        assert_eq!(number(&mut [0xac, 0x02].as_slice()), Some(300));
         assert_eq!(number(&mut [0xff; 20].as_slice()), None);
     }
 }

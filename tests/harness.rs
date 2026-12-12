@@ -33,8 +33,12 @@ fn main() {
             // Stored as <name>.sample so nothing in the repo runs on a double-click; {RLO} stands for U+202E.
             let stored = src.file_name().unwrap().to_string_lossy().into_owned();
             let name = stored.trim_end_matches(".sample").replace("{RLO}", "\u{202e}");
-            let dst = work.join(label).join(name);
+            // "+" marks a later part of a split archive, which is judged by its first one.
+            let dst = work.join(label).join(name.trim_start_matches('+'));
             fs::copy(&src, &dst).unwrap();
+            if name.starts_with('+') {
+                continue;
+            }
             expected.insert(dst.display().to_string(), label);
         }
     }

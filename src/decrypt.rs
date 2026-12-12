@@ -120,8 +120,80 @@ pub fn seven_zip(password: &str, settings: &[u8], data: &[u8]) -> Option<Vec<u8>
 }
 
 /// AES (CBC) over whole blocks, without any padding to check.
-pub fn aes_blocks(key: &[u8; 32], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+pub fn aes_blocks(key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
     aes(AES_CBC, key, &mut start.to_vec(), data, false, 0)
+}
+
+/// The key and start value RAR 4 makes from a password: SHA-1 over 262,144 repetitions, with a look at the state on
+/// the way for each byte of the start value.
+pub fn old_rar_key(password: &str, salt: &[u8]) -> ([u8; 16], [u8; 16]) {
+    const ROUNDS: u32 = 1 << 18;
+    let mut once: Vec<u8> = password.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    once.extend(salt);
+    let (mut sha, mut start) = (Sha1::new(), [0; 16]);
+    for i in 0..ROUNDS {
+        sha.add(&once);
+        sha.add(&i.to_le_bytes()[..3]);
+        if i % (ROUNDS / 16) == 0 {
+            start[(i / (ROUNDS / 16)) as usize] = sha.clone().finish()[4] as u8;
+        }
+    }
+    let words = sha.finish();
+    let mut key = [0; 16];
+    key.chunks_mut(4).zip(words).for_each(|(k, w)| k.copy_from_slice(&w.to_le_bytes()));
+    (key, start)
+}
+
+/// Windows' own SHA-1 can't show its state halfway without starting over.
+#[derive(Clone)]
+struct Sha1 {
+    state: [u32; 5],
+    rest: Vec<u8>,
+    length: u64,
+}
+
+impl Sha1 {
+    fn new() -> Sha1 {
+        Sha1 { state: [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0], rest: Vec::with_capacity(256), length: 0 }
+    }
+
+    fn add(&mut self, data: &[u8]) {
+        self.length += data.len() as u64;
+        self.rest.extend(data);
+        let whole = self.rest.len() / 64 * 64;
+        for block in self.rest[..whole].chunks_exact(64) {
+            let mut w = [0u32; 80];
+            w.iter_mut().zip(block.chunks_exact(4)).for_each(|(w, b)| *w = u32::from_be_bytes(b.try_into().unwrap()));
+            for i in 16..80 {
+                w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+            }
+            let [mut a, mut b, mut c, mut d, mut e] = self.state;
+            for (i, w) in w.iter().enumerate() {
+                let (f, k) = match i / 20 {
+                    0 => (b & c | !b & d, 0x5A82_7999),
+                    1 => (b ^ c ^ d, 0x6ED9_EBA1),
+                    2 => (b & c | b & d | c & d, 0x8F1B_BCDC),
+                    _ => (b ^ c ^ d, 0xCA62_C1D6u32),
+                };
+                let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*w);
+                (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
+            }
+            for (s, v) in self.state.iter_mut().zip([a, b, c, d, e]) {
+                *s = s.wrapping_add(v);
+            }
+        }
+        self.rest.drain(..whole);
+    }
+
+    fn finish(mut self) -> [u32; 5] {
+        let bits = self.length * 8;
+        self.add(&[0x80]);
+        while self.rest.len() != 56 {
+            self.add(&[0]);
+        }
+        self.add(&bits.to_be_bytes());
+        self.state
+    }
 }
 
 pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], rounds: u64) -> Option<[u8; 32]> {
@@ -297,6 +369,10 @@ mod tests {
     #[test]
     fn checksum_and_hash() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        let mut sha = Sha1::new();
+        sha.add(b"ab");
+        sha.add(b"c");
+        assert_eq!(sha.finish(), [0xa999_3e36, 0x4706_816a, 0xba3e_2571, 0x7850_c26c, 0x9cd0_d89d]);
         assert_eq!(sha256(b"abc").unwrap()[..4], [0xba, 0x78, 0x16, 0xbf]);
     }
 }

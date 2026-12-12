@@ -805,6 +805,11 @@ fn gzip_body(b: &[u8]) -> Option<&[u8]> {
 
 /// Deflate (RFC 1951). Stops at `max` bytes of output, so a zip bomb stays small.
 pub fn inflate(data: &[u8], max: usize) -> Option<Vec<u8>> {
+    inflate_as(data, max, false)
+}
+
+/// `far`: Deflate64, which Windows uses for ZIP files over 2 GB. It knows longer copies, from further back.
+pub fn inflate_as(data: &[u8], max: usize, far: bool) -> Option<Vec<u8>> {
     struct Bits<'a>(&'a [u8], usize);
     impl Bits<'_> {
         fn take(&mut self, n: usize) -> Option<usize> {
@@ -861,7 +866,7 @@ pub fn inflate(data: &[u8], max: usize) -> Option<Vec<u8>> {
             }
             1 => {
                 let fixed: Vec<usize> = (0..288).map(|s| if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else { 8 }).collect();
-                (table(&fixed), table(&[5; 30]))
+                (table(&fixed), table(&[5; 32][..if far { 32 } else { 30 }]))
             }
             2 => {
                 let (literals, distances, codes) = (bits.take(5)? + 257, bits.take(5)? + 1, bits.take(4)? + 4);
@@ -889,12 +894,12 @@ pub fn inflate(data: &[u8], max: usize) -> Option<Vec<u8>> {
                 256 => break,
                 byte @ 0..256 => out.push(byte as u8),
                 code => {
-                    let &(length, extra) = LENGTH.get(code - 257)?;
+                    let &(length, extra) = if far && code == 285 { &(3, 16) } else { LENGTH.get(code - 257)? };
                     let length = length + bits.take(extra)?;
                     let code = bits.symbol(&distances)?;
                     let distance = if code < 4 {
                         code + 1
-                    } else if code < 30 {
+                    } else if code < 30 || far && code < 32 {
                         let extra = code / 2 - 1;
                         ((2 + code % 2) << extra) + 1 + bits.take(extra)?
                     } else {

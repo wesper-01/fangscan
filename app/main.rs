@@ -315,7 +315,9 @@ impl App {
         let first = hits.iter().max_by_key(|h| h.score).map(|h| name_of(&h.path));
         let danger: HashSet<String> = hits.iter().filter(|h| h.score >= MALWARE).map(|h| h.path.clone()).collect();
         // A finished scan knows better than an older one about the same files.
-        s.hits.retain(|h| stopped || !job.paths.iter().any(|p| Path::new(&h.path).starts_with(p)));
+        // A split archive goes by the name of its first part, whichever one was new.
+        let again = |h: &Hit| job.paths.iter().any(|p| Path::new(&h.path).starts_with(p)) || hits.iter().any(|new| new.path == h.path);
+        s.hits.retain(|h| stopped || !again(h));
         s.decided.retain(|_, t| *t > started);
         let decided = std::mem::take(&mut s.decided);
         s.hits.extend(hits.into_iter().filter(|h| !decided.contains_key(&h.path)));

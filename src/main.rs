@@ -4,13 +4,17 @@
 
 mod archive;
 mod decrypt;
+mod disc;
 mod json;
 mod local;
+mod ppmd;
 mod program;
 mod rar;
 mod sevenzip;
 mod unhide;
+mod unrar;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -429,7 +433,7 @@ fn main() {
                     }
                     hits.retain(|f| f.score >= SUSPICIOUS);
                     // The list of known malware is stronger than the list of allowed files.
-                    if !hits.is_empty() && !hits.iter().any(|f| f.reasons.iter().any(|r| r.1 == KNOWN)) && local::lists().allows(path) {
+                    if !hits.is_empty() && !hits.iter().any(|f| f.reasons.iter().any(|r| r.1 == KNOWN)) && local::lists().allows(&hits[0].path) {
                         hits.clear();
                     }
                     if live {
@@ -573,11 +577,21 @@ const UNPACK_TIME: Duration = Duration::from_secs(60);
 
 fn is_archive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    [".zip", ".rar", ".7z"].iter().any(|e| name.ends_with(e))
+    // .001, .r00 and .z01 are parts of split ones.
+    let part = name.rsplit_once('.').is_some_and(|(_, e)| e.len() == 3 && e.trim_start_matches(['r', 'z']).bytes().all(|b| b.is_ascii_digit()) && e[1..].bytes().all(|b| b.is_ascii_digit()));
+    part || [".zip", ".rar", ".7z", ".iso", ".img"].iter().any(|e| name.ends_with(e))
 }
 
 /// Everything suspicious inside an archive.
 fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
+    // A split archive is checked once, whichever of its parts comes first.
+    let parts = archive::parts(path);
+    static DONE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    if parts.len() > 1 && !DONE.lock().unwrap().insert(parts[0].clone()) {
+        return Vec::new();
+    }
+    // People know a split ZIP by its last part, and the others by their first.
+    let path = parts.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))).unwrap_or(&parts[0]).as_path();
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let dir = env::temp_dir().join(format!("fangscan-zip-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed)));
     static DEPTH: OnceLock<usize> = OnceLock::new();
@@ -589,7 +603,7 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     if fs::create_dir(&z.dir).is_err() {
         return Vec::new();
     }
-    z.scan(path, &path.file_name().unwrap_or_default().to_string_lossy(), "", 1);
+    z.scan(&parts, &path.file_name().unwrap_or_default().to_string_lossy(), "", 1);
     let _ = fs::remove_dir_all(&z.dir);
     for f in &mut z.found {
         f.path = path.to_path_buf();
@@ -636,7 +650,7 @@ struct Unzip<'a> {
 
 impl Unzip<'_> {
     /// Opens a locked file if one of the passwords fits.
-    fn unlock(&mut self, file: &mut fs::File, entry: &archive::Entry) -> Option<Vec<u8>> {
+    fn unlock(&mut self, file: &mut archive::Source, entry: &archive::Entry) -> Option<Vec<u8>> {
         let body = archive::locked_body(file, entry, MAX_ENTRY)?;
         for i in 0..self.passwords.len().min(self.tries) {
             self.tries -= 1;
@@ -648,15 +662,16 @@ impl Unzip<'_> {
         None
     }
 
-    /// `name` is what the archive at `path` is called.
-    fn scan(&mut self, path: &Path, name: &str, prefix: &str, depth: usize) {
-        let Ok(mut file) = fs::File::open(path) else { return };
+    /// `name` is what the archive in `parts` is called.
+    fn scan(&mut self, parts: &[PathBuf], name: &str, prefix: &str, depth: usize) {
+        let Some(mut file) = archive::Source::open(parts) else { return };
         add_passwords(&mut self.passwords, name);
         let mut all = Contents { prefix, depth, ..Contents::default() };
         match archive::kind(&mut file) {
             archive::Kind::Zip => self.zip(&mut file, &mut all),
             archive::Kind::SevenZip => self.seven_zip(&mut file, &mut all),
             archive::Kind::Rar => self.rar(&mut file, &mut all),
+            archive::Kind::Disc => self.disc(&mut file, &mut all),
         }
         for (mut f, script) in all.hits {
             if all.files == 1 && script {
@@ -676,12 +691,12 @@ impl Unzip<'_> {
         }
         // Last, so that every note in this archive has been read for passwords.
         for (copy, name) in all.archives {
-            self.scan(&copy, name.rsplit('\\').next().unwrap_or(""), &format!("{prefix}{name} > "), depth + 1);
+            self.scan(std::slice::from_ref(&copy), name.rsplit('\\').next().unwrap_or(""), &format!("{prefix}{name} > "), depth + 1);
             let _ = fs::remove_file(&copy);
         }
     }
 
-    fn zip(&mut self, file: &mut fs::File, all: &mut Contents) {
+    fn zip(&mut self, file: &mut archive::Source, all: &mut Contents) {
         let mut entries = archive::entries(file).unwrap_or_default();
         entries.retain(|e| !e.name.ends_with('\\'));
         for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".txt")).take(20) {
@@ -711,13 +726,44 @@ impl Unzip<'_> {
                 all.lock(&entry.name);
             }
             let guessed = entry.locked && data.is_some() && self.guessed();
+            if !entry.locked && data.is_none() && entry.size <= MAX_ENTRY as u64 && self.budget > 0 {
+                all.miss(&entry.name);
+            }
             let data = data.unwrap_or_default();
             self.budget = self.budget.saturating_sub(data.len() as u64);
             self.one(all, &entry.name, &data, guessed);
         }
     }
 
-    fn seven_zip(&mut self, file: &mut fs::File, all: &mut Contents) {
+    fn disc(&mut self, file: &mut archive::Source, all: &mut Contents) {
+        let Some((files, unsure)) = disc::files(file) else { return };
+        if unsure {
+            all.unread.push("Windows may show other files than fangscan can read".into());
+        }
+        all.files = files.len();
+        for f in files {
+            let mut read = |max: u64| {
+                let mut data = Vec::new();
+                for &(at, size) in &f.parts {
+                    data.extend(archive::piece(file, at, size.min(max - data.len() as u64))?);
+                }
+                Some(data)
+            };
+            let is = What::of(&f.name);
+            let start = read(HEADER).unwrap_or_default();
+            let whole = is.code || is.archive || is_program(&start) || is.lure && !local::lists().bad.is_empty();
+            let data = if whole && f.size <= self.budget.min(MAX_ENTRY as u64) { read(f.size).unwrap_or_default() } else { start };
+            self.budget = self.budget.saturating_sub(data.len() as u64);
+            if f.name.to_ascii_lowercase().ends_with(".txt") {
+                self.note(&f.name, &data);
+            }
+            // Only the start of a big program: its name still gets checked.
+            let data = if whole && (data.len() as u64) < f.size { &[] } else { data.as_slice() };
+            self.one(all, &f.name, data, false);
+        }
+    }
+
+    fn seven_zip(&mut self, file: &mut archive::Source, all: &mut Contents) {
         let mut guessed = false;
         let mut list = sevenzip::read(file, None);
         if matches!(list, Err(archive::Fault::Locked)) {
@@ -761,7 +807,7 @@ impl Unzip<'_> {
         }
     }
 
-    fn rar(&mut self, file: &mut fs::File, all: &mut Contents) {
+    fn rar(&mut self, file: &mut archive::Source, all: &mut Contents) {
         let mut password = None;
         let mut list = rar::read(file, None);
         if matches!(list, Err(archive::Fault::Locked)) {
@@ -774,9 +820,12 @@ impl Unzip<'_> {
             Err(archive::Fault::Broken) => return,
         };
         all.files = list.items.len();
-        list.items.iter().filter(|i| i.size < u64::MAX).for_each(|i| all.inflated(&i.name, i.size, i.packed));
-        if let Some(item) = list.items.iter().find(|i| i.locked).filter(|_| password.is_none()) {
-            password = self.try_passwords(|p| rar::fits(item, p).then_some(())).map(|_| self.passwords[0].clone());
+        list.items.iter().filter(|i| i.size < u64::MAX).for_each(|i| all.inflated(&i.name, i.size, i.packed()));
+        let copy = self.dir.join("rar");
+        // Tried on the smallest locked file, as some can only be tested by unpacking them.
+        let smallest = (0..list.items.len()).filter(|&i| list.items[i].locked && list.items[i].whole && list.items[i].size > 0).min_by_key(|&i| list.items[i].size);
+        if let Some(i) = smallest.filter(|_| password.is_none()) {
+            password = self.try_passwords(|p| list.opens(file, i, p, &copy).then_some(())).map(|_| self.passwords[0].clone());
         }
         let guessed = password.is_some() && self.guessed();
         let mut room = self.budget;
@@ -792,7 +841,6 @@ impl Unzip<'_> {
         self.budget = room;
         let mut seen = vec![false; pick.len()];
         if pick.contains(&true) {
-            let copy = self.dir.join("rar");
             list.unpack(file, &pick, password.as_deref(), &copy, UNPACK_TIME, &mut |i, data| {
                 seen[i] = true;
                 let name = &list.items[i].name;
@@ -805,7 +853,7 @@ impl Unzip<'_> {
         for (i, item) in list.items.iter().enumerate().filter(|(i, _)| !seen[*i]) {
             if item.locked {
                 all.lock(&item.name);
-            } else if pick[i] && !list.partial {
+            } else if pick[i] && item.whole {
                 all.miss(&item.name);
             }
             self.one(all, &item.name, &[], false);

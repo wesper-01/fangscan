@@ -64,7 +64,7 @@ function signsOf(f) {
 }
 const KINDS = {
   "Program": "exe dll scr com pif cpl msi", "Script, a small program in a text file": "js mjs cjs jse vbs vbe wsf hta ps1 psm1 bat cmd",
-  "Archive": "zip rar 7z", "Web page": "html htm svg", "Shortcut": "lnk",
+  "Archive": "zip rar 7z 001", "Disc image": "iso img", "Web page": "html htm svg", "Shortcut": "lnk",
 };
 function kindOfFile(f) {
   const ext = nameOf(f).split(".").pop().toLowerCase();
@@ -72,7 +72,7 @@ function kindOfFile(f) {
   return kind ? kind + " (." + ext + ")" : "." + ext + " file";
 }
 // What people call the archive a file is in.
-const archiveOf = f => ({ rar: "RAR", "7z": "7z file" })[f.path.split(".").pop().toLowerCase()] || "ZIP";
+const archiveOf = f => ({ rar: "RAR", "7z": "7z file", iso: "disc image", img: "disc image" })[f.path.toLowerCase().replace(/\.001$/, "").split(".").pop()] || "ZIP";
 const last = path => path.split(/[\\/]/).pop();
 const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 

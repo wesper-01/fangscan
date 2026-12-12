@@ -98,6 +98,9 @@ pub fn examine(path: &Path) -> Seen {
     if !started || !super::is_program(&data) || !data.starts_with(b"MZ") {
         return seen;
     }
+    if starts_from_firmware(&data) {
+        return seen;
+    }
     match signature(path, &file, has_certificate(&data)) {
         // Whoever signed it can be held to account; looking for telltale words would only flag honest tools.
         Signature::Trusted => return seen,
@@ -246,6 +249,11 @@ fn u16_at(d: &[u8], at: usize) -> Option<usize> {
 
 fn u32_at(d: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?) as usize)
+}
+
+/// Linux kernels and boot menus: Windows refuses to run these.
+fn starts_from_firmware(d: &[u8]) -> bool {
+    u32_at(d, 0x3c).and_then(|header| u16_at(d, header + 24 + 68)).is_some_and(|system| (10..=13).contains(&system))
 }
 
 fn has_certificate(d: &[u8]) -> bool {
@@ -539,6 +547,7 @@ mod tests {
             d[0x3c..0x40].copy_from_slice(&offset.to_le_bytes());
             sections(&d);
             has_certificate(&d);
+            starts_from_firmware(&d);
         }
         for cut in 0..d.len() {
             sections(&d[..cut]);

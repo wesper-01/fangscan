@@ -1,9 +1,8 @@
 //! Reads 7z files, locked ones too. As with ZIP files, everything in one was chosen by whoever made it: every number
 //! is checked against what is really there, and nothing is unpacked past the size the caller allows.
 
-use crate::archive::{Fault, clean, piece};
-use crate::decrypt;
-use std::fs::File;
+use crate::archive::{Fault, Source, clean, piece};
+use crate::{decrypt, ppmd};
 
 pub struct Archive {
     pub items: Vec<Item>,
@@ -44,6 +43,11 @@ const COPY: u64 = 0;
 const LZMA: u64 = 0x03_0101;
 const LZMA2: u64 = 0x21;
 const DEFLATE: u64 = 0x04_0108;
+const DEFLATE64: u64 = 0x04_0109;
+const PPMD: u64 = 0x03_0401;
+const BZIP2: u64 = 0x04_0202;
+const DELTA: u64 = 3;
+const ARM64: u64 = 10;
 const X86: u64 = 0x0303_0103;
 const X86_SPLIT: u64 = 0x0303_011B;
 const AES: u64 = 0x06F1_0701;
@@ -52,7 +56,7 @@ const MAX_HEADER: u64 = 64 << 20;
 const MAX_FILES: u64 = 200_000;
 
 /// Reads the list of files. `Fault::Locked` if even the names need a (different) password.
-pub fn read(file: &mut File, password: Option<&str>) -> Result<Archive, Fault> {
+pub fn read(file: &mut Source, password: Option<&str>) -> Result<Archive, Fault> {
     let start = piece(file, 0, 32).filter(|s| s.len() == 32).ok_or(Fault::Broken)?;
     let number = |at: usize| u64::from_le_bytes(start[at..at + 8].try_into().unwrap());
     let (at, size) = (number(12), number(20));
@@ -88,7 +92,7 @@ impl Archive {
     }
 
     /// The contents of a folder of at most `max` bytes.
-    pub fn unpack(&self, file: &mut File, folder: usize, password: Option<&str>, max: u64) -> Result<Vec<u8>, Fault> {
+    pub fn unpack(&self, file: &mut Source, folder: usize, password: Option<&str>, max: u64) -> Result<Vec<u8>, Fault> {
         let f = self.folders.get(folder).ok_or(Fault::Broken)?;
         if f.locked && password.is_none() {
             return Err(Fault::Locked);
@@ -104,7 +108,7 @@ impl Archive {
     }
 
     /// What coder number `at` makes. Each has one output, so coders and outputs share their numbers.
-    fn output(&self, file: &mut File, f: &Folder, at: usize, password: &str, max: u64, depth: usize) -> Option<Vec<u8>> {
+    fn output(&self, file: &mut Source, f: &Folder, at: usize, password: &str, max: u64, depth: usize) -> Option<Vec<u8>> {
         if depth > f.coders.len() {
             return None; // a circle
         }
@@ -125,10 +129,26 @@ impl Archive {
             (COPY, [data]) => data.clone(),
             (LZMA, [data]) => lzma(&coder.settings, data, size)?,
             (LZMA2, [data]) => lzma2(data, size)?,
-            (DEFLATE, [data]) => crate::unhide::inflate(data, size)?,
+            (DEFLATE | DEFLATE64, [data]) => crate::unhide::inflate_as(data, size, coder.id == DEFLATE64)?,
+            (PPMD, [data]) => ppmd::ppmd(&coder.settings, data, size)?,
+            (BZIP2, [data]) => ppmd::bzip2(data, size)?,
             (X86, [data]) => {
                 let mut data = data.clone();
                 x86(&mut data);
+                data
+            }
+            (DELTA, [data]) => {
+                // Each byte was replaced by its difference to the one a fixed distance before.
+                let (mut data, distance) = (data.clone(), usize::from(*coder.settings.first()?) + 1);
+                for i in distance..data.len() {
+                    data[i] = data[i].wrapping_add(data[i - distance]);
+                }
+                data
+            }
+            (ARM64, [data]) => {
+                let mut data = data.clone();
+                let start = coder.settings.get(..4).map_or(0, |s| u32::from_le_bytes(s.try_into().unwrap()));
+                arm64(&mut data, start);
                 data
             }
             (X86_SPLIT, [main, calls, jumps, choices]) => x86_split(main, calls, jumps, choices, size)?,
@@ -626,7 +646,7 @@ impl Lzma {
     }
 }
 
-fn lzma(settings: &[u8], data: &[u8], size: usize) -> Option<Vec<u8>> {
+pub fn lzma(settings: &[u8], data: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     Lzma::new(*settings.first()?)?.run(&mut Range::new(data)?, &mut out, 0, size)?;
     Some(out)
@@ -699,6 +719,28 @@ fn x86(data: &mut [u8]) {
     }
 }
 
+/// The same for ARM programs: calls, and addresses built from the page they are in.
+fn arm64(data: &mut [u8], start: u32) {
+    const PAGE: u32 = 1 << 20;
+    for (i, code) in data.chunks_exact_mut(4).enumerate() {
+        let at = start.wrapping_add(i as u32 * 4);
+        let v = u32::from_le_bytes((&*code).try_into().unwrap());
+        let real = if v & 0xfc00_0000 == 0x9400_0000 {
+            v.wrapping_sub(at >> 2) & 0x03ff_ffff | 0x9400_0000
+        } else if v & 0x9f00_0000 == 0x9000_0000 {
+            let v = v.wrapping_sub(0x9000_0000).wrapping_add(PAGE);
+            if v & 0x00e0_0000 != 0 {
+                continue; // too far away to have been changed
+            }
+            let page = (v & 0xffff_ffe0 | v >> 26).wrapping_sub(at >> 9 & !7);
+            v & 0x1f | 0x9000_0000 | page << 26 | 0x00ff_ffe0 & (page & (2 * PAGE - 1)).wrapping_sub(PAGE)
+        } else {
+            continue;
+        };
+        code.copy_from_slice(&real.to_le_bytes());
+    }
+}
+
 /// The stronger version of that filter, which keeps the targets of calls and jumps in streams of their own.
 fn x86_split(main: &[u8], calls: &[u8], jumps: &[u8], choices: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut r = Range::new(choices)?;
@@ -760,6 +802,7 @@ mod tests {
             let mut code = data.clone();
             code.iter_mut().step_by(3).for_each(|b| *b = 0xe8);
             x86(&mut code);
+            arm64(&mut code, round as u32);
             data[0] = [1, 2, 0x80, 0xa0, 0xc0, 0xe0][round % 6];
             lzma2(&data, 5000);
             list(&mut Reader(&data));
