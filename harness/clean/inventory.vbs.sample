@@ -1,0 +1,7 @@
+' Ordinary admin script: lists disks and shows a message with line breaks.
+Set wmi = GetObject("winmgmts:\\.\root\cimv2")
+text = "Disks:" & Chr(13) & Chr(10)
+For Each d In wmi.ExecQuery("SELECT * FROM Win32_LogicalDisk")
+  text = text & d.DeviceID & " " & Int(d.FreeSpace / 1073741824) & " GB free" & vbCrLf
+Next
+WScript.Echo text

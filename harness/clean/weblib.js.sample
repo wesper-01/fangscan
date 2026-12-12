@@ -1,0 +1,17 @@
+// What nearly every web library looks like: network calls with a fallback for old browsers, dynamic code, char codes.
+(function (root) {
+  function request() {
+    if (root.XMLHttpRequest) return new root.XMLHttpRequest();
+    try { return new ActiveXObject('Msxml2.XMLHTTP'); } catch (e) { return new ActiveXObject('Microsoft.XMLHTTP'); }
+  }
+  var lib = {
+    get: function (url, done) { var r = request(); r.open('GET', url); r.onload = function () { done(r.responseText); }; r.send(); },
+    downloadFile: function (url) { return lib.get(url, function (text) { return text; }); },
+    parse: function (json) { return root.JSON ? JSON.parse(json) : eval('(' + json + ')'); },
+    template: function (body) { return new Function('data', 'return `' + body + '`'); },
+    decode: function (s) { return unescape(s.replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(n); })); },
+    fromBase64: function (s) { return atob(s); },
+    cores: function () { return navigator.hardwareConcurrency || 4; },
+  };
+  root.lib = lib;
+})(this);

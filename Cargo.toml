@@ -1,0 +1,11 @@
+[package]
+name = "fangscan"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+# Detection harness: its own main() prints a scorecard (tests/harness.rs).
+[[test]]
+name = "harness"
+harness = false

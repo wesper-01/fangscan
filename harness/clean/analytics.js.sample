@@ -1,0 +1,7 @@
+// Visitor counter, as on most websites: a random id, the page and the screen size. No cookies or logins leave.
+class Counter {
+  constructor(site) { this.site = site; this.id = localStorage.getItem('visitor') || Math.random().toString(36).slice(2); localStorage.setItem('visitor', this.id); }
+  async hit() { await fetch('https://stats.example.com/hit', { method: 'POST', body: JSON.stringify({ site: this.site, id: this.id, page: location.href, size: screen.width + 'x' + screen.height, agent: navigator.userAgent }) }); }
+}
+const consent = document.cookie.includes('consent=yes');
+if (consent) new Counter('demo').hit();

@@ -1,0 +1,135 @@
+# fangscan
+
+fangscan watches your Downloads and Desktop folders and checks every new file for signs of malware, especially the scripts antivirus tends to miss. Suspicious JavaScript is run inside a locked-down sandbox to see what it really does, including malware that plays dead when it notices it's being analysed.
+
+It's a second opinion, not an antivirus: keep Microsoft Defender on.
+
+## Install
+
+1. Unzip `Fangscan-<version>.zip` somewhere permanent, such as Documents.
+2. Open the `Fangscan` folder and run `Fangscan.exe`.
+3. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
+4. A blue shield appears in the taskbar tray. It may be hidden under the **^** arrow.
+5. To start it with Windows, right-click the shield and tick **Start with Windows**.
+
+## Using it
+
+- New files in Downloads and Desktop, including in subfolders, are scanned a few seconds after they finish downloading.
+- If a file looks fine, nothing happens.
+- If something looks wrong you get a notification. Click it to open the report: what was found, what the file did in the sandbox, and what to do next.
+- The shield turns red after an alert until you open the report, and gray while watching is paused.
+- Right-click the shield to scan now, open the last report, pause, or quit. **Deal with last alert** lets you quarantine the files or always allow them, and **Quarantine** lets you restore them.
+- fangscan warns you; it can't stop a program you start. Turn on `auto-quarantine` in **Settings** to have likely malware moved away as soon as it is found.
+
+## Settings and your own lists
+
+**Settings** in the menu opens `%LOCALAPPDATA%\fangscan\settings.txt`, which explains each option: `auto-quarantine`, `scan-on-start` and `zip-depth`. The same folder can hold lists that fangscan reads at every scan, so you can keep it up to date without a new version:
+
+| File | One entry per line |
+|---|---|
+| `allow.txt` | SHA-256 of a file, or a folder, that is never reported |
+| `known-bad.txt` | SHA-256 of known malware |
+| `bad-addresses.txt` | Web addresses or host names used by malware |
+| `rules.txt` | Your own rule: `weight \| words & more words \| what it means`. 3 makes a file suspicious, 5 likely malware |
+
+fangscan never goes online, so it doesn't update these by itself. Files in quarantine are stored scrambled and can't run. Files that belong to Windows or an installed program are never moved.
+
+| Verdict | What to do |
+|---|---|
+| Likely malware | Don't open it. Click **Details** in the report for steps that fit that file, whether or not you already opened it. |
+| Suspicious | Check where it came from and whether you expected it before opening it. |
+| Evasive | It acts differently when it thinks it's being analysed. Treat it as malware. |
+
+## How it catches malware that hides
+
+Plenty of malware checks whether it's being analysed and does nothing if so. fangscan turns that against it:
+
+1. A suspicious script runs twice in the sandbox, on a machine that looks like an analysis VM and on one that looks like a real PC. Long sleeps are skipped, and the clock is moved to match.
+2. If it only misbehaves on the "real PC", it's evasive.
+3. Eleven more runs then each add one sandbox sign to the real PC: VM hardware, one CPU core, little memory, a small disk, a small screen, a sandbox-style name, a computer that just started, VM or analysis programs, a robot-driven browser, nobody moving the mouse, a sleep that ends early. When one of them makes the script stop, the report names it under "Plays dead when it sees".
+
+Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes a few seconds per script, so scripts over 512 KB are left out, and scans of more than 2,000 files only do it for scripts with a clear warning sign.
+
+The sandbox holds no real data, so private data is just its own name. When a script sends `document.cookie` or all of `process.env` to a website, that name shows up in the request, and the report says what was sent where.
+
+The report also shows the attack step by step, the MITRE ATT&CK techniques it uses, and the web addresses in the script, made unclickable. Every run gets its own Java process with no access to your files, the network or other programs, so a script that hangs or crashes one run can't hide from the others.
+
+PowerShell, VBScript and batch files aren't run. fangscan works out what they're hiding instead: joined or reversed strings, character codes, base64, gzip and simple keys, layer by layer. What it finds is marked `[decoded]` in the report.
+
+Programs (`.exe`, `.dll`, `.scr`...) aren't run either:
+
+- Windows checks the signature, without going online. A program signed by someone Windows trusts isn't searched any further. One that was changed after signing is flagged.
+- Other programs are searched for signs of packing and for telltale combinations, such as reading Chrome's saved passwords and sending data to a Discord webhook.
+- If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
+
+ZIP files are opened too, including ZIPs inside ZIPs, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`. A password-protected ZIP can't be read, so one with a program or script inside is flagged as suspicious.
+
+Most files in a ZIP are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
+
+In web code, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it.
+
+## Uninstall
+
+1. Right-click the shield, untick **Start with Windows**, then click **Quit fangscan**.
+2. Delete the `Fangscan` folder and `%LOCALAPPDATA%\fangscan`, which holds the reports and the log.
+
+## Limits
+
+- It uses rules, not a virus signature database: it can flag safe installer scripts and unsigned tools and it can miss malware.
+- It opens `.zip` files only, not `.rar`, `.7z` or `.iso`. Files over 64 MB inside a ZIP, and anything past the first 512 MB, only get name checks.
+- Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run: packed or encrypted ones hide most of what they do, and malware signed with a stolen certificate passes.
+
+## Command line
+
+```
+Fangscan\scanner\fangscan.exe [--html report.html] <file-or-folder>...
+Fangscan\scanner\fangscan.exe --quarantine <file>... | --allow <file>... | --restore <id>... | --list-quarantine
+```
+
+Exit code 0 means nothing was flagged, 1 means something was, 2 means an error.
+
+## Building
+
+Needs Rust and JDK 17 on `PATH`. The bundled Java is made from that JDK, and the sandbox's second wall, Java's security manager, needs Java 17: newer JDKs refuse it, and the sandbox then relies on Rhino's lockdown alone.
+
+```powershell
+.\package.ps1          # builds dist\Fangscan-<version>.zip
+cargo test --release   # scanner and sandbox tests
+```
+
+| Folder | What it is |
+|---|---|
+| `src/` | Rust scanner and the HTML dashboard template |
+| `jsbox/` | JVM sandbox (`JsBox.java`) and the Rhino JavaScript engine |
+| `tray/` | Tray app (`FangscanTray.java`) |
+| `harness/`, `tests/harness.rs` | Detection harness: labelled samples and the scorecard runner |
+| `testkit/` | Measures fangscan on real malware in a sealed Windows Sandbox: see `testkit/README.md` |
+
+## Detection harness
+
+```powershell
+cargo test --release --test harness   # scorecard only; plain `cargo test` runs it too
+```
+
+It copies every sample to a temporary folder, scans them with the real `fangscan` binary, and prints a line per sample plus "Caught N of M malicious samples, F false alarms, W wrong verdicts". It fails if any verdict is wrong, so run it after every rule change.
+
+The folder a sample sits in is the verdict it must get:
+
+| Folder | Must get |
+|---|---|
+| `harness/clean/` | not flagged |
+| `harness/suspicious/` | flagged, at least Suspicious |
+| `harness/malware/` | Likely malware |
+| `harness/evasive/` | Likely malware and evasive, naming what it hides from |
+| `harness/attacks/` | The same, although the sample also attacks the sandbox itself |
+
+The attack samples try to break out of the sandbox, flood its log, forge log lines, hang it, exhaust its memory, break its hooks, unmask it as a fake Windows, hide code in comments, and avoid being sandboxed at all. They all carry the same harmless payload behind a VM check, so seeing through one proves that attack failed. The harness also fails if a sample manages to write a file outside the sandbox.
+
+To add a sample:
+
+- Name it `<real name>.sample`, for example `invoice.pdf.js.sample`, so nothing in the repo runs on a double-click. Write `{RLO}` where the name needs the right-to-left override character.
+- Keep it harmless: copy the trick, not the damage. Point downloads at `203.0.113.7`, an address reserved for documentation that goes nowhere.
+- Keep the words in comments neutral. A comment that says "curl | sh" matches a rule and hides whether the code itself is caught.
+- Samples encoded by machine come from `harness/generate.js`: change them there and run `node harness/generate.js`.
+- Write it with an editor rather than a shell command: Windows Defender blocks command lines containing tricks like `certutil -urlcache`.
+- A real false alarm or a missed sample goes in the matching folder first, then the rule gets fixed until the harness passes.

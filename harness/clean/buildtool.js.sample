@@ -1,0 +1,11 @@
+// A normal Node build helper: loading it starts nothing, and it only runs programs when asked to.
+const { execFileSync } = require('child_process');
+const shell = process.platform === 'win32' ? 'powershell.exe' : '/bin/sh';
+
+function gitVersion() {
+  return execFileSync('git', ['describe', '--tags']).toString().trim();
+}
+function runScript(file) {
+  return execFileSync(shell, [file], { stdio: 'inherit' });
+}
+module.exports = { gitVersion, runScript };

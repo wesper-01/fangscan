@@ -1,0 +1,3 @@
+@echo off
+rem What many driver installers do: ask for admin rights and keep the extra console window out of sight.
+powershell.exe -Command "Start-Process 'setupAdmin.bat' -Verb runAs -WindowStyle Hidden -Wait"

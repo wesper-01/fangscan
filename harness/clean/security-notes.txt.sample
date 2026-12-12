@@ -1,0 +1,2 @@
+Support article: attackers often run "powershell -enc <base64>" from a fake invoice.
+A text file is never run, so mentioning it here must not raise an alarm.

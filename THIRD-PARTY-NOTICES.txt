@@ -1,0 +1,18 @@
+fangscan bundles these third-party components, unmodified:
+
+Mozilla Rhino 1.9.3 (app\rhino.jar)
+  License: Mozilla Public License 2.0, https://www.mozilla.org/MPL/2.0/
+  Source code: https://github.com/mozilla/rhino
+
+Eclipse Temurin OpenJDK runtime (runtime\)
+  License: GNU General Public License v2 with the Classpath Exception
+  License texts for every module are in runtime\legal\.
+  Source code: https://github.com/adoptium/jdk17u
+
+fangscan also names techniques from MITRE ATT&CK (https://attack.mitre.org):
+  (c) The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation.
+  ATT&CK is a registered trademark of The MITRE Corporation. Terms: https://attack.mitre.org/resources/legal-and-branding/terms-of-use/
+
+TypeScript 4.9.5 (app\typescript.js)
+  License: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+  Copyright (c) Microsoft Corporation. Source code: https://github.com/microsoft/TypeScript

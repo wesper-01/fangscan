@@ -1,0 +1,5 @@
+// Shopping cart total: the kind of everyday script every site ships.
+function total(items) {
+  return items.reduce(function (sum, item) { return sum + item.price * item.qty; }, 0);
+}
+document.getElementById('total').textContent = total([{ price: 9.5, qty: 2 }]).toFixed(2);

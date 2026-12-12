@@ -1,0 +1,7 @@
+// Small web server, set up through environment variables like most of them.
+import http from 'http';
+import { readFile } from 'fs/promises';
+const port = process.env.PORT ?? 8080;
+const page = await readFile('index.html', 'utf8');
+http.createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(page); }).listen(port);
+await fetch(process.env.HEALTH_URL, { headers: { Authorization: `Bearer ${process.env.API_KEY}` } });

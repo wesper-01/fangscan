@@ -1,0 +1,2 @@
+# A stand-in for a list of malware hashes; only harness samples are in it.
+ae10b58d2554c7c295aec5517c24da5dede0b31159b64f3250f00b6e104cda6b

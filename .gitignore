@@ -1,0 +1,11 @@
+# Built by cargo and package.ps1
+/target/
+/target-dev/
+/dist/
+# Scan results name files on this PC
+/reports/
+/testkit/results/
+# Real malware and private files must never end up in here
+/testkit/samples/
+# A build to compare against, not source
+/testkit/baseline/

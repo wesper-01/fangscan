@@ -1,0 +1,8 @@
+# Ordinary admin script: joined paths, formatted messages, an encoded settings file and a certificate.
+$log = $env:TEMP + '\' + 'backup' + '.log'
+$msg = "{0} files copied to {1}" -f 12, 'D:\Backup'
+$settings = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('eyJzZXJ2ZXIiOiJmaWxlcy5leGFtcGxlLmNvbSIsInJldHJpZXMiOjMsImZvbGRlcnMiOlsiRG9jdW1lbnRzIiwiUGljdHVyZXMiXX0=')) | ConvertFrom-Json
+$cert = 'AGa6+6hyEh872AXMLtZo1ugpo2NhakAckQnW4Q/OIWyhalAax/TRtN2ixgL2WfCv/LTUUx1CEvuUrdkbWO/5Iw=='
+$ports = 80,443,8080,8443,3389,5985,5986,22
+Get-ChildItem C:\Data | Copy-Item -Destination 'D:\Backup'
+Add-Content $log $msg

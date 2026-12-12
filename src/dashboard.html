@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Scan data includes text written by malware: the page may not load or send anything. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>fangscan report</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --text: #191919; --text-2: #666666;
+  --grid: #e7e7e7; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --series-1: #257de0; --critical: #dc3c3d; --serious: #f18a59; --good: #0aac23;
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --text: #efefef; --text-2: #9c9c9c;
+    --grid: #303030; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --series-1: #338ced;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root {
+  min-height: 100vh; background: var(--page); color: var(--text);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 32px clamp(16px, 4vw, 48px) 64px; max-width: 1280px; margin: 0 auto;
+}
+h1 { font-size: 22px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+h3 { font-size: 14px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
+.sub { color: var(--text-2); margin: 2px 0 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+.viz-root > * + * { margin-top: 16px; }
+
+.viz-root > .hero { display: flex; align-items: baseline; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+.hero-value { font-size: 56px; font-weight: 600; line-height: 1; }
+.hero-label { font-size: 18px; display: flex; align-items: center; gap: 8px; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.tile-label { color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.tile-value { font-size: 24px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+
+.icon { width: 16px; height: 16px; flex: none; }
+.icon.critical { color: var(--critical); } .icon.serious { color: var(--serious); } .icon.good { color: var(--good); }
+
+.filters { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; }
+.filters label { display: flex; flex-direction: column; gap: 4px; color: var(--text-2); }
+select, input {
+  font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; min-width: 200px;
+}
+input { min-width: 280px; }
+
+.charts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 1150px) { .charts { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; } }
+.bars { margin-top: 14px; display: grid; gap: 2px; }
+.bar-row {
+  display: grid; grid-template-columns: minmax(120px, 40%) 1fr; gap: 12px; align-items: center;
+  padding: 5px 6px; border-radius: 6px; outline: none;
+}
+.bar-row:hover, .bar-row:focus-visible { background: var(--wash); }
+.bar-row:focus-visible { box-shadow: 0 0 0 2px var(--series-1); }
+.bar-label { color: var(--text-2); overflow-wrap: anywhere; line-height: 1.3; }
+.bar-track { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bar {
+  height: 12px; border-radius: 0 4px 4px 0; background: var(--series-1);
+  width: calc((100% - 3.5em) * var(--f)); min-width: 2px;
+}
+.bar-value { font-variant-numeric: tabular-nums; }
+.empty { color: var(--text-2); }
+
+.tip {
+  position: fixed; z-index: 10; pointer-events: none; max-width: 420px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+}
+.tip strong { display: block; font-size: 15px; }
+.tip span { color: var(--text-2); word-break: break-all; }
+
+table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+th { text-align: left; font-weight: 600; color: var(--text-2); padding: 8px; border-bottom: 1px solid var(--grid); }
+td { padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num { font-variant-numeric: tabular-nums; text-align: right; width: 4em; }
+th.num { text-align: right; }
+.verdict { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.path { word-break: break-all; }
+.why { color: var(--text-2); }
+.toggle {
+  font: inherit; background: none; border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 2px 8px; cursor: pointer; margin-top: 4px;
+}
+.toggle:hover { background: var(--wash); }
+.detail td { background: var(--wash); }
+.detail h4 { margin: 8px 0 4px; font-size: 13px; }
+.detail ul { margin: 0; padding-left: 18px; }
+.answer { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin-top: 8px; }
+.answer summary { padding: 10px 12px; font-weight: 600; cursor: pointer; border-radius: 8px; }
+.answer summary:focus-visible { outline: 2px solid var(--series-1); }
+.answer ol { margin: 0; padding: 0 16px 14px 34px; }
+.answer li + li { margin-top: 10px; }
+.answer li pre { margin-top: 6px; background: var(--wash); }
+.behaviour { display: grid; grid-template-columns: 3fr 2fr; gap: 8px 32px; }
+@media (max-width: 900px) { .behaviour { grid-template-columns: 1fr; } }
+.steps { list-style: none; counter-reset: step; }
+.detail .steps { padding: 0; }
+.steps li { position: relative; padding: 0 0 12px 34px; counter-increment: step; }
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 12px; font-weight: 600;
+  background: var(--surface); border: 1.5px solid var(--series-1);
+}
+.steps li:not(:last-child)::after {
+  content: ""; position: absolute; left: 10px; top: 25px; bottom: 3px; border-left: 2px solid var(--grid);
+}
+.steps strong { font-weight: 600; }
+code { font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.steps code { display: block; color: var(--text-2); overflow-wrap: anywhere; }
+.detail a { color: inherit; font-variant-numeric: tabular-nums; }
+pre {
+  margin: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all;
+}
+pre.cmd { user-select: all; }
+.note { color: var(--text-2); margin-top: 10px; }
+
+.protocol-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 14px; }
+.protocol-grid ol { margin: 8px 0 0; padding-left: 20px; }
+.protocol-grid li + li { margin-top: 6px; }
+.ladder { margin: 8px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<main class="viz-root">
+  <header>
+    <h1>fangscan report</h1>
+    <p class="sub" id="meta"></p>
+  </header>
+
+  <section class="hero" aria-live="polite">
+    <div class="hero-value" id="hero-value"></div>
+    <div class="hero-label" id="hero-label"></div>
+  </section>
+
+  <section class="kpis" id="kpis" aria-label="Scan totals"></section>
+
+  <div class="filters" role="search">
+    <label>Verdict
+      <select id="f-verdict">
+        <option value="all">All flagged files</option>
+        <option value="malware">Likely malware</option>
+        <option value="suspicious">Suspicious</option>
+        <option value="evasive">Evasive (hides from sandboxes)</option>
+      </select>
+    </label>
+    <label>Search
+      <input id="f-search" type="search" placeholder="Path, finding or technique">
+    </label>
+    <span class="sub" id="f-count"></span>
+  </div>
+
+  <div class="charts">
+    <section class="card">
+      <h2>What was detected</h2>
+      <p class="sub">Flagged files per finding</p>
+      <div class="bars" id="chart-reasons"></div>
+    </section>
+    <section class="card">
+      <h2>How it attacks</h2>
+      <p class="sub">Flagged files per MITRE ATT&amp;CK technique</p>
+      <div class="bars" id="chart-techniques"></div>
+    </section>
+    <section class="card">
+      <h2>Where it was found</h2>
+      <p class="sub">Flagged files per folder, top 10</p>
+      <div class="bars" id="chart-folders"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Flagged files</h2>
+    <p class="sub">Highest score first. Open a row to see what to do now, and why it was flagged.</p>
+    <table>
+      <thead><tr><th>Verdict</th><th class="num">Score</th><th>File</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="note" id="rows-note"></p>
+  </section>
+
+  <section class="card">
+    <h2>What the verdicts mean</h2>
+    <p class="sub">fangscan is triage: it ranks what to look at, it is not proof either way. Each flagged file above has its own steps under Details.</p>
+    <div class="protocol-grid">
+      <div>
+        <h3 data-icon="critical">Likely malware</h3>
+        <p>Several strong signs together. Don't open it, not even "to see what it does".</p>
+      </div>
+      <div>
+        <h3 data-icon="serious">Suspicious</h3>
+        <p>Some signs, which honest installers and admin scripts can show too. An installer that downloads its own parts is normal. A "PDF" that starts PowerShell is not.</p>
+      </div>
+      <div>
+        <h3 data-icon="critical">Evasive</h3>
+        <p>It behaves differently when it thinks it's being watched. Treat it as malware whatever its score. Game anti-cheat and copy protection are the rare exceptions.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:20px">How deep to go</h3>
+    <ol class="ladder">
+      <li>fangscan rules: every file, in seconds.</li>
+      <li>fangscan JVM sandbox: JavaScript that hides something or talks to Windows runs twice, as an analysis VM and as a real PC. If the two runs differ, eleven more runs switch on one sandbox sign at a time to find what it hides from.</li>
+      <li>fangscan decoder: PowerShell, VBScript and batch files have their hidden text worked out without being run.</li>
+      <li>fangscan program checks: signature, packing, telltale contents, and your own list of malware hashes.</li>
+      <li>Looking the hash up on VirusTotal or MalwareBazaar.</li>
+      <li>Windows Sandbox or a VM with networking off and Process Monitor running, only for files you really need to open.</li>
+      <li>Never on this PC.</li>
+    </ol>
+    <p class="note">Limits: the rules are heuristics with no signature database, and the sandbox runs JavaScript only. Programs (.exe) are checked for signatures, packing and telltale contents, but not run.</p>
+  </section>
+</main>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<template id="icon-critical"><svg class="icon critical" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M8 4.2v4.6M8 11.4v.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></template>
+<template id="icon-serious"><svg class="icon serious" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 15.5 14.5H.5z" fill="currentColor" stroke-linejoin="round"/><path d="M8 6v3.8M8 12.2v.2" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg></template>
+<template id="icon-good"><svg class="icon good" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="m4.6 8.2 2.3 2.3 4.5-4.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
+
+<script type="application/json" id="data">__FANGSCAN_DATA__</script>
+<script>
+"use strict";
+// Every string from the scan goes in through textContent: paths and evidence can be written by malware.
+const data = JSON.parse(document.getElementById("data").textContent);
+const MAX_ROWS = 300;
+
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const icon = kind => document.getElementById("icon-" + kind).content.firstElementChild.cloneNode(true);
+const num = n => n.toLocaleString("en-US");
+const compact = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "K" : num(n);
+const size = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(1) + " MB";
+const duration = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.round(s % 3600 / 60) + " min"
+  : s >= 60 ? Math.floor(s / 60) + " min " + Math.round(s % 60) + " s" : s.toFixed(1) + " s";
+
+const isEvasive = f => f.reasons.some(r => r[1] === data.evasive);
+const verdictOf = f => f.score >= data.malware ? "malware" : "suspicious";
+const VERDICT = { malware: ["critical", "Likely malware"], suspicious: ["serious", "Suspicious"] };
+// "double extension .pdf.js" and "program disguised as .jpg" group by their kind, not the extension.
+const kindOf = why => why.replace(/^\[(sandbox|decoded)\] /, "").replace(/ \.[\w.]+$/, "").replace(/, [\d.]+ bits\/byte/, "");
+const placeOf = f => f.inside ? f.path + " > " + f.inside : f.path;
+const folderOf = path => path.replace(/[\\/][^\\/]*$/, "");
+const techniqueName = id => id + " " + data.techniques[id].split(": ").pop();
+const sentence = s => s[0].toUpperCase() + s.slice(1);
+const tail = (s, n) => s.length > n ? "…" + s.slice(s.length - n + 1) : s;
+
+// Header, hero and totals describe the whole scan, so they sit above the filters.
+document.getElementById("meta").textContent =
+  "Scanned " + data.roots.join(", ") + " · " + new Date(data.generated * 1000).toLocaleString();
+const malware = data.findings.filter(f => verdictOf(f) === "malware").length;
+const suspicious = data.findings.length - malware;
+const evasive = data.findings.filter(isEvasive).length;
+const heroLabel = document.getElementById("hero-label");
+document.getElementById("hero-value").textContent = num(data.findings.length);
+heroLabel.append(icon(data.findings.length ? (malware ? "critical" : "serious") : "good"),
+  el("span", "", data.findings.length === 1 ? "file needs a closer look" : "files need a closer look"));
+
+const kpis = document.getElementById("kpis");
+for (const [label, value, kind] of [
+  ["Files scanned", compact(data.files)], ["Data read", size(data.bytes)], ["Scan time", duration(data.seconds)],
+  ["Likely malware", num(malware), "critical"], ["Suspicious", num(suspicious), "serious"],
+  ["Evasive", num(evasive), "critical"],
+]) {
+  const tile = el("div", "tile"), head = el("div", "tile-label");
+  if (kind) head.append(icon(kind));
+  head.append(el("span", "", label));
+  tile.append(head, el("div", "tile-value", value));
+  kpis.append(tile);
+}
+for (const h of document.querySelectorAll("h3[data-icon]")) h.prepend(icon(h.dataset.icon));
+
+// Tooltip: value first, then what it is. Same content on keyboard focus as on hover.
+const tip = document.getElementById("tip");
+function showTip(target, x, y) {
+  tip.replaceChildren(el("strong", "", target.dataset.tipValue), el("span", "", target.dataset.tipLabel));
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, innerWidth - r.width - 8) + "px";
+  tip.style.top = Math.min(y + 14, innerHeight - r.height - 8) + "px";
+}
+function bindTip(row) {
+  row.addEventListener("pointermove", e => showTip(row, e.clientX, e.clientY));
+  row.addEventListener("pointerleave", () => { tip.hidden = true; });
+  row.addEventListener("focus", () => { const r = row.getBoundingClientRect(); showTip(row, r.left + r.width / 2, r.bottom - 10); });
+  row.addEventListener("blur", () => { tip.hidden = true; });
+}
+
+function drawBars(container, counts, total, limit, shorten = s => s) {
+  container.replaceChildren();
+  const rows = [...counts].sort((a, b) => b[1] - a[1]).slice(0, limit);
+  if (!rows.length) { container.append(el("p", "empty", "Nothing matches the filter.")); return; }
+  const max = rows[0][1];
+  for (const [label, value] of rows) {
+    const row = el("div", "bar-row"), track = el("div", "bar-track"), bar = el("div", "bar");
+    row.tabIndex = 0;
+    row.setAttribute("aria-label", label + ": " + value + " files");
+    row.dataset.tipValue = num(value) + (value === 1 ? " file" : " files") + " · " + Math.round(value / total * 100) + "%";
+    row.dataset.tipLabel = label;
+    bar.style.setProperty("--f", value / max);
+    track.append(bar, el("span", "bar-value", num(value)));
+    row.append(el("div", "bar-label", shorten(label)), track);
+    bindTip(row);
+    container.append(row);
+  }
+}
+
+// The path is chosen by whoever named the file. PowerShell also ends a '...' string at the curly quotes
+// ‘ ’ ‚ ‛, so all four are doubled too; -LiteralPath keeps [ and ] in names from acting as wildcards.
+function psQuote(s) { return "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"; }
+function commandsFor(f) {
+  const lines = [
+    ...(f.inside ? ["# This is about the whole ZIP: don't unpack it to check the file inside"] : []),
+    "$f = " + psQuote(f.path),
+    "Get-FileHash -LiteralPath $f -Algorithm SHA256        # look the hash up on VirusTotal or MalwareBazaar",
+    "Get-Content -LiteralPath $f -Stream Zone.Identifier   # download address, if it came from the internet",
+    "Get-AuthenticodeSignature -LiteralPath $f | Format-List Status, SignerCertificate",
+    "Start-MpScan -ScanType CustomScan -ScanPath $f   # Microsoft Defender, admin PowerShell",
+  ];
+  return lines.join("\n");
+}
+
+// Attack steps, what it hides from, techniques and addresses. The script wrote some of these strings: text only.
+function behaviour(f) {
+  const left = el("div"), right = el("div");
+  if (f.chain.length) {
+    const steps = el("ol", "steps");
+    for (const [step, line] of f.chain) {
+      const li = el("li");
+      li.append(el("strong", "", sentence(step)), el("code", "", line));
+      steps.append(li);
+    }
+    left.append(el("h4", "", "What it did, step by step (as a real PC)"), steps);
+  }
+  if (f.network.length) {
+    left.append(el("h4", "", "Where it went, and what it sent"), el("pre", "", f.network.join("\n")),
+      el("p", "note", "None of this left the sandbox. Private data shows as its name, such as document.cookie, because there is no real data in there to steal."));
+  }
+  const list = (title, items) => {
+    if (!items.length) return;
+    const ul = el("ul");
+    for (const item of items) { const li = el("li"); li.append(item); ul.append(li); }
+    right.append(el("h4", "", title), ul);
+  };
+  list("What it touched", f.touched.map(sentence));
+  list("Plays dead when it sees", f.triggers.map(sentence));
+  list("MITRE ATT&CK", f.techniques.map(id => {
+    const a = el("a", "", techniqueName(id));
+    a.href = "https://attack.mitre.org/techniques/" + id.replace(".", "/") + "/";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    return a;
+  }));
+  list("Web addresses in it (made unclickable)", f.indicators.map(i => el("code", "", i)));
+  const box = el("div", left.childNodes.length ? "behaviour" : "");
+  box.append(left, right);
+  return box;
+}
+
+const CHECK_STARTUP = `Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run*, HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run*
+Get-ScheduledTask | Where-Object TaskPath -notlike '\\Microsoft\\*' | Select-Object TaskName, TaskPath, State
+Get-ChildItem "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"`;
+const CHECK_DOWNLOADS = `Get-ChildItem $env:TEMP, $env:APPDATA, $env:LOCALAPPDATA, C:\\Users\\Public -Recurse -Depth 2 -File -Include *.exe, *.dll, *.scr, *.js, *.vbs, *.ps1, *.bat, *.hta -ErrorAction SilentlyContinue |
+  Where-Object CreationTime -gt (Get-Date).AddDays(-2) | Sort-Object CreationTime -Descending | Select-Object -First 40 CreationTime, FullName
+Get-NetTCPConnection -State Established | Select-Object RemoteAddress, RemotePort, OwningProcess`;
+const CHECK_DEFENDER = `Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled, IsTamperProtected
+Get-MpPreference | Select-Object ExclusionPath, ExclusionProcess, ExclusionExtension   # admin PowerShell`;
+
+// Steps are [text, command]. They start from what fangscan found, but it can miss things, so the common
+// dangers (stolen passwords, starting with Windows) are covered for every file that may have run.
+function quarantineCommand(f) {
+  return "$f = " + psQuote(f.path) + "\nNew-Item -ItemType Directory C:\\Quarantine -Force | Out-Null\n"
+    + "Move-Item -LiteralPath $f (Join-Path C:\\Quarantine ([IO.Path]::GetFileName($f) + '.quarantined'))";
+}
+
+function ifNotOpened(f) {
+  const bad = verdictOf(f) === "malware" || isEvasive(f), steps = [];
+  steps.push([f.inside ? "Don't unpack the ZIP." : "Don't open it."]);
+  steps.push(["Could it be a false alarm? Ask yourself if you expected this file, if you know who made it, and if what fangscan found fits its job. "
+    + "The commands under Investigate show where it came from and who signed it."]);
+  if (bad) steps.push(["Not sure it's safe? Right-click the fangscan shield, choose Deal with last alert, then Quarantine. You can restore it later. Without the tray app, use these commands:",
+    quarantineCommand(f)]);
+  else steps.push(["If you didn't expect it, delete it. If you did, ask whoever made it, or get it again from the official site."]);
+  steps.push(["That's all. A file that was never opened hasn't done anything."]);
+  return steps;
+}
+
+function ifOpened(f) {
+  const has = (...ids) => f.techniques.some(t => ids.some(id => t === id || t.startsWith(id + "."))), steps = [];
+  steps.push(["Disconnect from the internet now: turn off Wi-Fi or unplug the cable. This stops it from sending more data or fetching more files."]);
+  if (has("T1486", "T1490")) steps.push(["It shows signs of ransomware. Unplug backup drives and USB sticks right away. Don't pay and don't delete encrypted files: "
+    + "nomoreransom.org, run with the police, has free unlocking tools for some kinds."]);
+  const steals = has("T1555", "T1528", "T1539", "T1056", "T1041", "T1113", "T1115", "T1125");
+  steps.push([(steals ? "It goes after passwords or logins, so assume they are stolen. " : "fangscan didn't see it steal passwords, but it can miss that, so play it safe. ")
+    + "From another, clean device: change your email password first, then your bank and other important accounts. Sign out of all sessions, and turn on two-step login. "
+    + "Don't type new passwords on this PC until it's clean."]);
+  if (has("T1005")) steps.push(["It looks for private files such as crypto wallets. If you have one on this PC, create a new wallet on a clean device and move your funds there."]);
+  if (has("T1562")) steps.push(["It tries to switch off your antivirus. Check that protection is on, and remove exclusions you didn't add.", CHECK_DEFENDER]);
+  if (has("T1055", "T1620")) steps.push(["It can hide inside other programs, so closing its window doesn't stop it. Don't skip the offline scan below."]);
+  if (has("T1496")) steps.push(["It can use your PC to mine cryptocurrency. Look in Task Manager for a program that keeps the processor or graphics card busy."]);
+  steps.push([(has("T1547", "T1053") ? "It makes itself start with Windows. " : "Check that nothing new starts with Windows. ")
+    + "Look for names you don't recognise here. Search for a name before removing it, since many are normal.", CHECK_STARTUP]);
+  if (has("T1105", "T1197")) steps.push(["It downloads more files. Look for programs that appeared around the time you opened it: this lists the newest 40 from the last two days, and can take a minute or two. "
+    + (f.indicators.length ? "The web addresses it uses are listed in this report." : ""), CHECK_DOWNLOADS]);
+  steps.push(["Move the file to quarantine, so nobody opens it again: right-click the fangscan shield and choose Deal with last alert, or use these commands:", quarantineCommand(f)]);
+  steps.push(["Save your work, then run a Microsoft Defender Offline scan in an admin PowerShell. Your PC restarts and is checked for about 15 minutes before Windows loads.", "Start-MpWDOScan"]);
+  if (isEvasive(f)) steps.push(["It hides from scanners, so a clean scan result is not proof that it's gone."]);
+  steps.push(["Know when to stop. If it asked for administrator rights and you said yes, or if a step above turned something up, the safe choice is a fresh start: "
+    + "copy your documents and photos, but no programs or scripts, then use Settings > System > Recovery > Reset this PC > Remove everything."]);
+  return steps;
+}
+
+function answer(title, steps) {
+  const box = el("details", "answer"), list = el("ol");
+  for (const [text, command] of steps) {
+    const li = el("li", "", text);
+    if (command) li.append(el("pre", "cmd", command));
+    list.append(li);
+  }
+  box.append(el("summary", "", title), list);
+  return box;
+}
+
+function detailRow(f) {
+  const tr = el("tr", "detail"), td = el("td");
+  td.colSpan = 3;
+  const reasons = el("ul");
+  for (const [w, why] of f.reasons) reasons.append(el("li", "", "+" + w + "  " + why));
+  td.append(el("h4", "", f.inside ? "What to do now: did you open the file inside the ZIP?" : "What to do now: did you open it?"),
+    answer("No, I haven't opened it", ifNotOpened(f)), answer("Yes, or I'm not sure", ifOpened(f)));
+  td.append(behaviour(f), el("h4", "", "Findings"), reasons);
+  if (f.evidence.length) td.append(el("h4", "", f.evidence[0].startsWith("inside: ") ? "Locked files in the ZIP"
+    : f.evidence[0].startsWith("contains: ") ? "Telltale text inside the program"
+    : f.evidence[0].startsWith("decoded: ") ? "What the script was hiding" : "What the script did in the JVM sandbox"), el("pre", "", f.evidence.join("\n")));
+  td.append(el("h4", "", "Investigate (PowerShell, click to select)"), el("pre", "cmd", commandsFor(f)));
+  tr.append(td);
+  return tr;
+}
+
+function drawTable(list) {
+  const body = document.getElementById("rows");
+  body.replaceChildren();
+  for (const f of list.slice(0, MAX_ROWS)) {
+    const tr = el("tr"), verdict = el("td"), file = el("td");
+    const [kind, label] = VERDICT[verdictOf(f)];
+    const v = el("div", "verdict");
+    v.append(icon(kind), el("span", "", label));
+    verdict.append(v);
+    if (isEvasive(f)) { const e = el("div", "verdict"); e.append(icon("critical"), el("span", "", "Evasive")); verdict.append(e); }
+    const toggle = el("button", "toggle", "Details");
+    toggle.setAttribute("aria-expanded", "false");
+    let detail = null;
+    toggle.addEventListener("click", () => {
+      if (detail) { detail.remove(); detail = null; } else { detail = detailRow(f); tr.after(detail); }
+      toggle.setAttribute("aria-expanded", String(!!detail));
+      toggle.textContent = detail ? "Hide" : "Details";
+    });
+    file.append(el("div", "path", placeOf(f)), el("div", "why", f.reasons.map(r => r[1]).join(" · ")), toggle);
+    tr.append(verdict, el("td", "num", String(f.score)), file);
+    body.append(tr);
+  }
+  document.getElementById("rows-note").textContent = list.length > MAX_ROWS
+    ? "Showing the top " + MAX_ROWS + " of " + num(list.length) + ". Narrow the filter to see the rest."
+    : list.length ? "" : "Nothing matches the filter.";
+}
+
+// Filters scope everything below them: both charts and the table.
+const fVerdict = document.getElementById("f-verdict"), fSearch = document.getElementById("f-search");
+function render() {
+  const q = fSearch.value.trim().toLowerCase(), v = fVerdict.value;
+  const list = data.findings.filter(f =>
+    (v === "all" || (v === "evasive" ? isEvasive(f) : verdictOf(f) === v)) &&
+    (!q || [placeOf(f), ...f.reasons.map(r => r[1]), ...f.techniques.map(techniqueName), ...f.triggers]
+      .some(text => text.toLowerCase().includes(q))));
+  const byKind = new Map(), byFolder = new Map(), byTechnique = new Map();
+  for (const f of list) {
+    for (const k of new Set(f.reasons.filter(r => r[0] > 0).map(r => kindOf(r[1])))) byKind.set(k, (byKind.get(k) || 0) + 1);
+    for (const t of f.techniques.map(techniqueName)) byTechnique.set(t, (byTechnique.get(t) || 0) + 1);
+    byFolder.set(folderOf(f.path), (byFolder.get(folderOf(f.path)) || 0) + 1);
+  }
+  drawBars(document.getElementById("chart-reasons"), byKind, list.length, 12);
+  drawBars(document.getElementById("chart-techniques"), byTechnique, list.length, 12);
+  drawBars(document.getElementById("chart-folders"), byFolder, list.length, 10, s => tail(s, 44));
+  drawTable(list);
+  document.getElementById("f-count").textContent = num(list.length) + " of " + num(data.findings.length) + " flagged files";
+}
+fVerdict.addEventListener("change", render);
+fSearch.addEventListener("input", render);
+render();
+</script>
+</body>
+</html>
