@@ -30,7 +30,7 @@ const tail = (s, n) => s.length > n ? "…" + s.slice(s.length - n + 1) : s;
 const SIGNS = [
   [["T1486", "T1490"], "Can lock your files or delete their backups, like ransomware"],
   [["T1041", "T1567"], "Sends private data to someone else"],
-  [["T1555", "T1528"], "Goes after saved passwords and logins"],
+  [["T1555", "T1528", "T1003"], "Goes after saved passwords and logins"],
   [["T1056"], "Can record what you type"],
   [["T1113", "T1115", "T1125"], "Can watch your screen, camera or clipboard"],
   [["T1005"], "Looks for private files, such as crypto wallets"],
@@ -40,12 +40,12 @@ const SIGNS = [
   [["T1055", "T1620"], "Hides inside other programs while it runs"],
   [["T1547", "T1053"], "Makes itself start again with Windows"],
   [["T1105", "T1197"], "Downloads more files from the internet"],
-  [["T1027.013"], "Is locked with a password, so nobody can check what's inside"],
+  [["T1027.013"], "Is locked with a password, and fangscan can't guess it"],
   [["T1059", "T1218", "T1564"], "Runs commands on your PC"],
   [["T1027", "T1140", "T1497.003"], "Hides what it really does"],
 ];
 // Findings without a technique that are clear enough to show as they are.
-const CLEAR = /^(on your list|contacts an address|blocked by|more ZIPs|tries to unpack|the only file in)|\(your rule\)$/;
+const CLEAR = /^(on your list|contacts an address|blocked by|more ZIPs|tries to unpack|the only file in|locked to keep)|\(your rule\)$/;
 function signsOf(f) {
   const has = ids => f.techniques.some(t => ids.some(id => t === id || t.startsWith(id + ".")));
   const signs = isEvasive(f) ? ["Acts harmless when it thinks it's being checked"] : [];
@@ -159,7 +159,7 @@ function ifOpened(f) {
   steps.push(["Disconnect from the internet now: turn off Wi-Fi or unplug the cable. This stops it from sending more data or fetching more files."]);
   if (has("T1486", "T1490")) steps.push(["It shows signs of ransomware. Unplug backup drives and USB sticks right away. Don't pay and don't delete encrypted files: "
     + "nomoreransom.org, run with the police, has free unlocking tools for some kinds."]);
-  const steals = has("T1555", "T1528", "T1539", "T1056", "T1041", "T1113", "T1115", "T1125");
+  const steals = has("T1555", "T1528", "T1003", "T1539", "T1056", "T1041", "T1113", "T1115", "T1125");
   steps.push([(steals ? "It goes after passwords or logins, so assume they are stolen. " : "fangscan didn't see it steal passwords, but it can miss that, so play it safe. ")
     + "From another, clean device: change your email password first, then your bank and other important accounts. Sign out of all sessions, and turn on two-step login. "
     + "Don't type new passwords on this PC until it's clean."]);

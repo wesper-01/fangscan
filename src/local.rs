@@ -119,7 +119,7 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn hash(path: &Path) -> io::Result<Hash> {
-    crate::program::sha256(&read(path)?).ok_or_else(|| io::Error::other("can't hash it"))
+    crate::decrypt::sha256(&read(path)?).ok_or_else(|| io::Error::other("can't hash it"))
 }
 
 fn hex(hash: &Hash) -> String {

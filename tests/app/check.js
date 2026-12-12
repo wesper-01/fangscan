@@ -24,6 +24,12 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  const scans=async()=>(await ask('state')).history.length;await wait(5000);await idle();const n=await scans();fs.mkdirSync(W+'slow');for(let i=0;i<30;i++){fs.writeFileSync(W+`slow/${i}.js`,js);await wait(300)}
  const got=async()=>(await ask('hits')).hits.filter(h=>h.path.includes('\\slow\\')).length;await until(async()=>await got()===30);await idle();const m=await scans()-n;
  check('files that trickle in are all checked ('+await got()+' of 30)',await got()===30);check('in a few scans, not one each ('+m+')',m<=5);
+ const about=async()=>(await ask('hits')).hits.filter(h=>h.path.endsWith('locked.zip'));fs.copyFileSync(H+'suspicious/unguessed.zip.sample',W+'locked.zip');
+ check('a ZIP with an unknown password is reported',await until(async()=>(await about()).length===1));await idle();const P=(await about())[0].path;
+ await ask('unlock',P+'|wrong');await wait(300);await idle();check('a wrong password changes nothing',(await about())[0]?.score===3);
+ await ask('unlock',P+'|Correct-Horse');await wait(300);await idle();check('the right one shows what is inside',(await about()).some(h=>h.inside==='setup.exe'&&h.score>=5));
+ check('the password is not kept',!fs.readdirSync(process.env.LOCALAPPDATA+'/fangscan').some(f=>f.endsWith('.txt')&&fs.readFileSync(process.env.LOCALAPPDATA+'/fangscan/'+f,'utf8').includes('Correct-Horse')));
+ check('unlocks only what it listed',(await ask('unlock','C:\\Windows\\win.ini|x')).status===404);
  for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
  await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
 })();

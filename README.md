@@ -56,13 +56,16 @@ The report also shows the attack step by step, the MITRE ATT&CK techniques it us
 
 PowerShell, VBScript and batch files aren't run. fangscan works out what they're hiding instead: joined or reversed strings, character codes, base64, gzip and simple keys, layer by layer. What it finds is marked `[decoded]` in the report.
 
-Programs (`.exe`, `.dll`, `.scr`...) aren't run either:
+Programs aren't run either. fangscan knows one by its contents, so an `.exe` renamed to `.dat` or `.pdf` is checked too:
 
 - Windows checks the signature, without going online. A program signed by someone Windows trusts isn't searched any further. One that was changed after signing is flagged.
 - Other programs are searched for signs of packing and for telltale combinations, such as reading Chrome's saved passwords and sending data to a Discord webhook.
+- What a program keeps encrypted is opened where possible: words hidden with a one-byte key, whole programs hidden with a repeating key of up to 32 bytes, and base64, gzip or AES data whose key is in the program as well. Whatever comes out is checked the same way.
 - If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
 
-ZIP files are opened too, including ZIPs inside ZIPs, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`. A password-protected ZIP can't be read, so one with a program or script inside is flagged as suspicious.
+ZIP files are opened too, including ZIPs inside ZIPs, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
+
+For a password-protected ZIP, fangscan tries passwords that malware often uses, and words from the ZIP's name and from text files in it. If none fits and there is a program or script inside, the ZIP is flagged as suspicious. If you know the password, enter it on the file's page in the app; it is used for that one check and not saved. On the command line, put it in the `FANGSCAN_PASSWORD` environment variable.
 
 Most files in a ZIP are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
 
@@ -76,8 +79,8 @@ In web code, where harmless libraries are full of odd-looking words, a suspiciou
 ## Limits
 
 - It uses rules, not a virus signature database: it can flag safe installer scripts and unsigned tools and it can miss malware.
-- It opens `.zip` files only, not `.rar`, `.7z` or `.iso`. Files over 64 MB inside a ZIP, and anything past the first 512 MB, only get name checks.
-- Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run: packed or encrypted ones hide most of what they do, and malware signed with a stolen certificate passes.
+- It opens `.zip` files only, not `.rar`, `.7z` or `.iso`, and not password-protected Office or PDF files. Files over 64 MB inside a ZIP, and anything past the first 512 MB, only get name checks.
+- Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run. Ones that are packed, or encrypted with a key that isn't in the file, hide most of what they do, and malware signed with a stolen certificate passes.
 
 ## Command line
 

@@ -11,6 +11,11 @@ pub struct Entry {
     /// The size it claims to unpack to.
     pub size: u64,
     method: u16,
+    /// For the AES kind of lock: its strength.
+    aes: Option<u8>,
+    /// What the 12th byte of a classic lock must come out as.
+    check: u8,
+    crc: u32,
     packed: u64,
     header: u64,
 }
@@ -69,6 +74,7 @@ fn entry(list: &[u8], at: usize) -> Option<(Entry, usize)> {
     let mut extra = list.get(extra_at..comment_at)?;
     let next = comment_at + usize::from(comment_size);
     let (mut packed, mut size, mut header) = (u32_at(list, at + 20)?, u32_at(list, at + 24)?, u32_at(list, at + 42)?);
+    let (mut method, mut aes) = (u16_at(list, at + 10)?, None);
     // ZIP64 keeps the numbers that didn't fit in an extra field, in this order.
     while let (Some(kind), Some(length)) = (u16_at(extra, 0), u16_at(extra, 2)) {
         let body = extra.get(4..4 + usize::from(length))?;
@@ -81,11 +87,17 @@ fn entry(list: &[u8], at: usize) -> Option<(Entry, usize)> {
                 }
             }
         }
+        if kind == 0x9901 && method == 99 && body.len() >= 7 {
+            (method, aes) = (u16_at(body, 5)?, Some(body[4]));
+        }
         extra = &extra[4 + body.len()..];
     }
     let name = name.chars().take(300).map(|c| if c.is_control() { '?' } else if c == '/' { '\\' } else { c }).collect();
-    let locked = u16_at(list, at + 8)? & 1 != 0;
-    Some((Entry { name, locked, size, method: u16_at(list, at + 10)?, packed, header }, next.min(list.len())))
+    let flags = u16_at(list, at + 8)?;
+    let crc = u32_at(list, at + 16)? as u32;
+    // The check comes from the time instead if the checksum was written after the data.
+    let check = if flags & 8 != 0 { u16_at(list, at + 12)? >> 8 } else { (crc >> 24) as u16 } as u8;
+    Some((Entry { name, locked: flags & 1 != 0, size, method, aes, check, crc, packed, header }, next.min(list.len())))
 }
 
 /// The first `max` bytes of a file in the ZIP. None if it is locked, damaged or packed in a rare way.
@@ -93,17 +105,42 @@ pub fn read(file: &mut File, entry: &Entry, max: usize) -> Option<Vec<u8>> {
     if entry.locked {
         return None;
     }
-    let local = piece(file, entry.header, 30)?;
-    if !local.starts_with(b"PK\x03\x04") {
-        return None;
-    }
-    let start = entry.header + 30 + u64::from(u16_at(&local, 26)?) + u64::from(u16_at(&local, 28)?);
+    let start = body_at(file, entry)?;
     match entry.method {
         0 => piece(file, start, entry.packed.min(max as u64)),
         // Packing never makes data much bigger, so this is enough for `max` bytes of output.
         8 => crate::unhide::inflate(&piece(file, start, entry.packed.min(max as u64 + max as u64 / 8 + 65_536))?, max),
         _ => None,
     }
+}
+
+fn body_at(file: &mut File, entry: &Entry) -> Option<u64> {
+    let local = piece(file, entry.header, 30)?;
+    let start = entry.header + 30 + u64::from(u16_at(&local, 26)?) + u64::from(u16_at(&local, 28)?);
+    local.starts_with(b"PK\x03\x04").then_some(start)
+}
+
+/// The packed data of a locked file that unpacks to at most `max` bytes, for `unlock`.
+pub fn locked_body(file: &mut File, entry: &Entry, max: usize) -> Option<Vec<u8>> {
+    if !entry.locked || entry.size > max as u64 || entry.packed > max as u64 + 65_536 {
+        return None;
+    }
+    let start = body_at(file, entry)?;
+    piece(file, start, entry.packed)
+}
+
+/// Opens a locked file with a password. None if that isn't the one.
+pub fn unlock(entry: &Entry, body: &[u8], password: &str, max: usize) -> Option<Vec<u8>> {
+    let packed = match entry.aes {
+        Some(strength) => crate::decrypt::zip_aes(password.as_bytes(), strength, body)?,
+        None => crate::decrypt::zip_classic(password.as_bytes(), entry.check, body)?,
+    };
+    let data = match entry.method {
+        0 => packed,
+        8 => crate::unhide::inflate(&packed, max)?,
+        _ => return None,
+    };
+    (entry.aes.is_some() || crate::decrypt::crc32(&data) == entry.crc).then_some(data)
 }
 
 #[cfg(test)]

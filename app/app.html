@@ -102,6 +102,8 @@ details summary { cursor: pointer; color: var(--soft); width: fit-content; paddi
 pre { margin: 6px 0 0; padding: 14px 16px; border-radius: 3px; background: var(--panel); color: var(--soft); font: 13px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .signs { margin-top: 18px; padding: 0; list-style: none; }
 .signs li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.unlock { margin-top: 28px; } .unlock label { display: block; margin-bottom: 10px; } .unlock .mute { margin-top: 10px; font-size: 15px; }
+.unlock input { flex: 1 1 180px; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 0 16px; border: 1px solid var(--edge); border-radius: 3px; background: var(--panel); color: var(--text); font: inherit; }
 .faces { margin-top: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); font-size: 15px; }
 .faces div { padding: 20px 22px; background: var(--panel); color: var(--soft); }
 .faces .real { background: #3a1f16; color: var(--text); }
@@ -352,6 +354,7 @@ function file() {
   signs.append(...signsOf(f).map(s => el("li", "", s)));
   left.append(el("h2", "", f.inside ? "Did you open it from the ZIP?" : "Did you open it?"), pick, steps);
   right.append(el("h2", "", isBad(f) ? "Why fangscan stopped it" : "What stood out"), signs);
+  if (isLocked(f)) right.append(unlock(f));
   if (isEvasive(f)) {
     const face = (cls, title, lines) => { const d = box(cls, el("b", "", title)), ul = el("ul"); ul.append(...lines.map(l => el("li", "", l))); d.append(ul); return d; };
     right.append(box("faces", face("", "When it feels watched", [...f.triggers.map(t => "Notices " + t), "Does nothing bad"]),
@@ -364,6 +367,31 @@ function file() {
   if (!fresh(f)) deep.append(el("h4", "", "Investigate with PowerShell"), el("pre", "", commandsFor(f)));
   p.append(button("Back", () => go("results"), "link"), box("bar", head, acts), box("file", left, right), deep);
   return p;
+}
+const isLocked = f => f.reasons.some(r => r[1].startsWith("locked with a password"));
+function unlock(f) {
+  if (fresh(f)) return el("p", "mute", "Know the password? Choose the file with the Choose files button instead of dropping it, and you can enter it here.");
+  const form = el("form", "unlock"), label = el("label", "", "Know the password? fangscan can look inside."), input = el("input"), note = el("p", "mute", "Used once, on this PC, and not saved.");
+  input.type = "password"; input.id = "zip-password"; input.autocomplete = "off"; input.maxLength = 200;
+  label.htmlFor = input.id;
+  note.setAttribute("role", "status");
+  const check = button("Check inside", () => {});
+  form.append(label, box("group", input, check), note);
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (!input.value) { note.textContent = "Enter the password first."; return input.focus(); }
+    check.disabled = true;
+    note.textContent = "Checking inside…";
+    const r = await ask("unlock", f.path + "|" + input.value).catch(() => ({ ok: false }));
+    input.value = "";
+    do { await new Promise(r => setTimeout(r, 300)); await refresh(); } while (state.running || state.queued);
+    if (view !== "file" || open !== f) return; // the user went elsewhere
+    const now = hits.filter(h => h.path === f.path);
+    if (!r.ok || now.some(isLocked)) { check.disabled = false; note.textContent = r.ok ? "That password doesn't open it." : "That didn't work. Try again."; return input.focus(); }
+    if (now.length) go("file", now[0]); else go(hits.length ? "results" : "home");
+    say(now.length ? "Opened. This is what's inside" : "Opened " + last(f.path) + ": nothing found inside");
+  });
+  return form;
 }
 let stored = [];
 function quarantined() {

@@ -3,6 +3,7 @@
 //! reveal what they actually do instead of hiding behind eval and char codes.
 
 mod archive;
+mod decrypt;
 mod json;
 mod local;
 mod program;
@@ -111,7 +112,10 @@ fn rules() -> &'static [Rule] {
     RULES.get_or_init(|| unscramble(&SCRAMBLED))
 }
 
-const KEY: u8 = 0xA5;
+/// Changes with every byte: a fixed key is a trick fangscan looks for itself.
+const fn key(at: usize) -> u8 {
+    (at as u8).wrapping_mul(0x9D) ^ (at >> 8) as u8 ^ 0xA5
+}
 
 /// Bytes the scrambled table takes: per rule its weight, and three texts that each end with a zero.
 const fn table_size(table: &[Rule]) -> usize {
@@ -125,17 +129,22 @@ const fn table_size(table: &[Rule]) -> usize {
 
 /// Runs while compiling, so the readable table never reaches the program.
 const fn scramble<const N: usize>(table: &[Rule]) -> [u8; N] {
-    let mut out = [KEY; N];
+    let mut out = [0; N];
+    let mut zero = 0;
+    while zero < N {
+        out[zero] = key(zero);
+        zero += 1;
+    }
     let (mut at, mut i) = (0, 0);
     while i < table.len() {
-        out[at] = table[i].1 as u8 ^ KEY;
+        out[at] = table[i].1 as u8 ^ key(at);
         at += 1;
         let texts = [table[i].0.as_bytes(), table[i].2.as_bytes(), table[i].3.as_bytes()];
         let mut t = 0;
         while t < 3 {
             let mut c = 0;
             while c < texts[t].len() {
-                out[at] = texts[t][c] ^ KEY;
+                out[at] = texts[t][c] ^ key(at);
                 at += 1;
                 c += 1;
             }
@@ -148,7 +157,7 @@ const fn scramble<const N: usize>(table: &[Rule]) -> [u8; N] {
 }
 
 fn unscramble(table: &[u8]) -> Vec<Rule> {
-    let plain: &'static [u8] = table.iter().map(|b| b ^ KEY).collect::<Vec<u8>>().leak();
+    let plain: &'static [u8] = table.iter().enumerate().map(|(at, b)| b ^ key(at)).collect::<Vec<u8>>().leak();
     let (mut rules, mut rest) = (Vec::new(), plain);
     while let Some((&weight, texts)) = rest.split_first() {
         let mut parts = texts.splitn(4, |&b| b == 0);
@@ -168,6 +177,7 @@ const TECHNIQUES: &[(&str, &str, &str)] = &[
     ("T1027.010", "Obfuscated Files or Information: Command Obfuscation", "hides its code"),
     ("T1027.001", "Obfuscated Files or Information: Binary Padding", "hides its code"),
     ("T1027.002", "Obfuscated Files or Information: Software Packing", "hides its code"),
+    ("T1003", "OS Credential Dumping", "steals passwords"),
     ("T1553.002", "Subvert Trust Controls: Code Signing", "fakes a signature"),
     ("T1056.001", "Input Capture: Keylogging", "records typing"),
     ("T1567", "Exfiltration Over Web Service", "sends data out"),
@@ -548,11 +558,11 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     if max_depth == 0 {
         return Vec::new();
     }
-    let mut z = Unzip { dir, max_depth, too_deep: false, files: 0, budget: MAX_UNPACKED, sandbox, bytes, found: Vec::new() };
+    let mut z = Unzip { dir, max_depth, too_deep: false, files: 0, budget: MAX_UNPACKED, passwords: passwords(), tries: 2000, sandbox, bytes, found: Vec::new() };
     if fs::create_dir(&z.dir).is_err() {
         return Vec::new();
     }
-    z.scan(path, "", 1);
+    z.scan(path, &path.file_name().unwrap_or_default().to_string_lossy(), "", 1);
     let _ = fs::remove_dir_all(&z.dir);
     for f in &mut z.found {
         f.path = path.to_path_buf();
@@ -560,6 +570,25 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     z.found.sort_by(|a, b| b.score.cmp(&a.score));
     z.found.truncate(50);
     z.found
+}
+
+/// What malware in locked ZIPs is usually locked with, so that people can open it and mail scanners can't.
+const COMMON: &[&str] = &["infected", "malware", "virus", "password", "pass", "1234", "12345", "123456", "0000", "1111", "admin", "2024", "2025", "2026"];
+
+/// The password the user gave, if any, then the common ones. It comes in the environment, where other users can't see it.
+fn passwords() -> Vec<String> {
+    let given = env::var("FANGSCAN_PASSWORD").ok().filter(|p| !p.is_empty());
+    given.into_iter().chain(COMMON.iter().map(|p| p.to_string())).collect()
+}
+
+/// Words that could be a password: it has to be somewhere the victim can read it.
+fn add_passwords(known: &mut Vec<String>, text: &str) {
+    let parts = text.split(|c: char| c.is_whitespace() || "\"'`<>()[]{},;:=_.-".contains(c)).chain(text.split_whitespace());
+    for word in parts.flat_map(|w| [w, w.trim_matches(|c: char| c.is_ascii_punctuation())]) {
+        if (3..=40).contains(&word.len()) && known.len() < 300 && !known.iter().any(|k| k == word) {
+            known.push(word.to_string());
+        }
+    }
 }
 
 struct Unzip<'a> {
@@ -570,17 +599,39 @@ struct Unzip<'a> {
     too_deep: bool,
     files: usize,
     budget: u64,
+    /// Tried on locked files; the one that worked last comes first.
+    passwords: Vec<String>,
+    tries: usize,
     sandbox: bool,
     bytes: &'a AtomicU64,
     found: Vec<Finding>,
 }
 
 impl Unzip<'_> {
-    fn scan(&mut self, zip: &Path, prefix: &str, depth: usize) {
+    /// Opens a locked file if one of the passwords fits.
+    fn unlock(&mut self, file: &mut fs::File, entry: &archive::Entry) -> Option<Vec<u8>> {
+        let body = archive::locked_body(file, entry, MAX_ENTRY)?;
+        for i in 0..self.passwords.len().min(self.tries) {
+            self.tries -= 1;
+            if let Some(data) = archive::unlock(entry, &body, &self.passwords[i], MAX_ENTRY) {
+                self.passwords.swap(0, i);
+                return Some(data);
+            }
+        }
+        None
+    }
+
+    fn scan(&mut self, zip: &Path, name: &str, prefix: &str, depth: usize) {
         let Ok(mut file) = fs::File::open(zip) else { return };
         let mut entries = archive::entries(&mut file).unwrap_or_default();
         entries.retain(|e| !e.name.ends_with('\\'));
         let alone = entries.len() == 1;
+        add_passwords(&mut self.passwords, name);
+        for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".txt")).take(20) {
+            add_passwords(&mut self.passwords, &entry.name);
+            let note = archive::read(&mut file, entry, HEADER as usize).unwrap_or_default();
+            add_passwords(&mut self.passwords, &decode(&note));
+        }
         let mut locked = Vec::new();
         for entry in &entries {
             // Windows drops dots and spaces at the end of a name when it unpacks.
@@ -588,16 +639,29 @@ impl Unzip<'_> {
             let ext = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
             let runs = [PROGRAM_EXTS, RUNNABLE_EXTS, SCRIPT_EXTS].iter().any(|e| e.contains(&ext.as_str()));
             let lure = LURE_EXTS.contains(&ext.as_str());
-            if !runs && !lure && !is_zip(name) {
+            // Any other name can still hold a program, for a script next to it to start.
+            let known = runs || lure || is_zip(name);
+            // Documents and pictures only get their start checked, unless it is a program's or there are hashes to compare.
+            let start = if !known || lure && local::lists().bad.is_empty() { archive::read(&mut file, entry, HEADER as usize) } else { None };
+            let program = start.as_ref().is_some_and(|d| is_program(d));
+            if !known && !program {
                 continue;
             }
-            if entry.locked && runs && !matches!(ext.as_str(), "html" | "htm" | "svg") {
+            let data = if self.budget == 0 {
+                None
+            } else if entry.locked {
+                self.unlock(&mut file, entry)
+            } else if program || start.is_none() && entry.size <= MAX_ENTRY as u64 {
+                archive::read(&mut file, entry, MAX_ENTRY)
+            } else {
+                start
+            };
+            // Nobody but fangscan's user could have told it this password; the others were lying in plain sight.
+            let guessed = entry.locked && data.is_some() && env::var("FANGSCAN_PASSWORD").ok().as_ref() != self.passwords.first();
+            if entry.locked && data.is_none() && runs && !matches!(ext.as_str(), "html" | "htm" | "svg") {
                 locked.push(format!("inside: {}", entry.name));
             }
-            // Documents and pictures only get their start checked, unless there are hashes to compare.
-            let max = if lure && local::lists().bad.is_empty() { HEADER as usize } else { MAX_ENTRY };
-            let fits = entry.size <= max as u64 || lure;
-            let data = if fits && self.budget > 0 { archive::read(&mut file, entry, max) } else { None }.unwrap_or_default();
+            let data = data.unwrap_or_default();
             self.budget = self.budget.saturating_sub(data.len() as u64);
 
             self.files += 1;
@@ -605,6 +669,9 @@ impl Unzip<'_> {
             let mut hit = scan_as(&copy, Some(&data), name, self.sandbox, self.bytes);
             if let Some(f) = &mut hit {
                 f.inside = format!("{prefix}{}", entry.name);
+                if guessed && f.score > 0 {
+                    f.add(2, "locked to keep scanners out, with a password that is easy to find", "T1027");
+                }
                 if alone && (SCRIPT_EXTS.contains(&ext.as_str()) || ext == "lnk") {
                     f.add(2, "the only file in its ZIP, a common mail trick", "");
                 }
@@ -614,7 +681,7 @@ impl Unzip<'_> {
             }
             self.found.extend(hit.filter(|f| f.score >= SUSPICIOUS));
             if is_zip(name) && depth < self.max_depth && fs::write(&copy, &data).is_ok() {
-                self.scan(&copy, &format!("{prefix}{} > ", entry.name), depth + 1);
+                self.scan(&copy, name, &format!("{prefix}{} > ", entry.name), depth + 1);
             }
             let _ = fs::remove_file(&copy);
             // Not opening it must not mean not mentioning it. With a low limit set by the user, this would be normal.
@@ -689,19 +756,20 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
         }
     };
 
-    if known_bad(path, data, ext) {
+    if known_bad(path, data, ext, is_program(&buf)) {
         add(&mut f, 10, KNOWN.into(), "");
     }
-    if PROGRAM_EXTS.contains(&ext) && is_program(&buf) && !allowed() {
+    // Whatever it is called: malware drops programs as .dat or .tmp too.
+    if is_program(&buf) && !allowed() {
         add(&mut f, 5, BLOCKED.into(), "");
-    } else if PROGRAM_EXTS.contains(&ext) && is_program(&buf) {
-        let mut inside = Vec::new();
-        let (reasons, read) = program::examine(path, &mut inside);
-        bytes.fetch_add(read, Relaxed);
-        for (weight, why, technique) in reasons {
+    } else if is_program(&buf) {
+        let seen = program::examine(path);
+        bytes.fetch_add(seen.read, Relaxed);
+        for (weight, why, technique) in seen.reasons {
             add(&mut f, weight, why, technique);
         }
-        f.evidence = inside;
+        seen.texts.iter().for_each(|text| indicators(text, &mut f.indicators));
+        f.evidence = seen.evidence;
     }
     if name.contains('\u{202e}') {
         add(&mut f, 5, "right-to-left override character hides the real extension".into(), "T1036.002");
@@ -756,8 +824,14 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                 rules().iter().any(|r| r.1 >= 2 && low.contains(r.0))
             };
             let found = unhide(&readable, lang, &telling);
-            if found.program {
+            for hidden in &found.programs {
                 add(&mut f, 5, "[decoded] carries a hidden program".into(), "T1027.009");
+                let mut seen = program::Seen::default();
+                program::contents(hidden, "[decoded] ", 1, &mut seen);
+                for (weight, why, technique) in seen.reasons {
+                    add(&mut f, weight, why, technique);
+                }
+                f.evidence.extend(seen.evidence);
             }
             let mut hid = false;
             for layer in &found.layers {
@@ -1007,14 +1081,14 @@ fn indicators(text: &str, out: &mut Vec<String>) {
 
 /// Whether the file is on the user's own list of malware hashes, %LOCALAPPDATA%\fangscan\known-bad.txt, if there is one.
 /// shortcut: files over 128 MB are not hashed, to keep memory low; hash them in pieces if such samples matter.
-fn known_bad(path: &Path, data: Option<&[u8]>, ext: &str) -> bool {
+fn known_bad(path: &Path, data: Option<&[u8]>, ext: &str, program: bool) -> bool {
     let list = &local::lists().bad;
-    let checked = [PROGRAM_EXTS, RUNNABLE_EXTS, SCRIPT_EXTS, LURE_EXTS].iter().any(|e| e.contains(&ext));
+    let checked = program || [PROGRAM_EXTS, RUNNABLE_EXTS, SCRIPT_EXTS, LURE_EXTS].iter().any(|e| e.contains(&ext));
     !list.is_empty()
         && checked
         && match data {
-            Some(d) => program::sha256(d),
-            None if fs::metadata(path).is_ok_and(|m| m.len() <= 128 << 20) => fs::read(path).ok().and_then(|d| program::sha256(&d)),
+            Some(d) => decrypt::sha256(d),
+            None if fs::metadata(path).is_ok_and(|m| m.len() <= 128 << 20) => fs::read(path).ok().and_then(|d| decrypt::sha256(&d)),
             None => None,
         }
         .is_some_and(|hash| list.contains(&hash))

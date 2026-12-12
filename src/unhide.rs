@@ -14,8 +14,8 @@ pub enum Lang {
 pub struct Unhidden {
     /// The script's text with its hidden words restored, and every script found encoded inside it.
     pub layers: Vec<String>,
-    /// A Windows or Linux program was encoded in the text.
-    pub program: bool,
+    /// Windows and Linux programs that were encoded in the text.
+    pub programs: Vec<Vec<u8>>,
 }
 
 /// All text this module may create for one file: scripts can ask for strings that double forever.
@@ -160,7 +160,7 @@ impl Unhider<'_> {
                     if !self.spend(body.len()) {
                         return;
                     }
-                    if let Some(plain) = crate::program::decrypt_aes(key, start, body) {
+                    if let Some(plain) = crate::decrypt::decrypt_aes(key, start, body) {
                         self.bytes(&plain, &[], deflated);
                     }
                 }
@@ -221,7 +221,7 @@ impl Unhider<'_> {
             return false;
         }
         if crate::is_program(bytes) {
-            self.out.program = true;
+            self.program(bytes);
             return true;
         }
         if let Some(packed) = gzip_body(bytes).or(deflated.then_some(bytes)) {
@@ -242,13 +242,21 @@ impl Unhider<'_> {
         false
     }
 
+    fn program(&mut self, bytes: &[u8]) {
+        if self.out.programs.len() < 4 && !self.out.programs.iter().any(|p| p == bytes) {
+            self.out.programs.push(bytes.to_vec());
+        }
+    }
+
     /// The result of a key that may be the wrong one: only believed if it shows something a rule knows.
     fn guess(&mut self, bytes: &[u8]) -> bool {
         if !self.spend(bytes.len()) {
             return false;
         }
         let program = crate::is_program(bytes);
-        self.out.program |= program;
+        if program {
+            self.program(bytes);
+        }
         match as_text(bytes).filter(|t| (self.telling)(t)) {
             Some(text) => {
                 self.layer(text);

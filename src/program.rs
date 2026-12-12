@@ -1,5 +1,5 @@
 //! Checks on Windows programs (.exe, .dll...), none of which start them: who signed it, whether it is packed, and
-//! telltale names and addresses inside. Signatures are verified by Windows itself.
+//! telltale names and addresses inside, also those it keeps encrypted. Signatures are verified by Windows itself.
 
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -30,7 +30,12 @@ const SIGN_TABLE: &[super::Rule] = &[
     ("wallet.dat", 2, "reads a crypto wallet", "T1005"),
     ("vssadmin&delete shadows", 5, "deletes shadow copies (ransomware)", "T1490"),
     ("shadowcopy delete", 5, "deletes shadow copies (ransomware)", "T1490"),
+    ("wbadmin&delete catalog", 5, "deletes backups (ransomware)", "T1490"),
+    ("bcdedit&recoveryenabled", 4, "stops Windows from repairing itself (ransomware)", "T1490"),
     ("files have been encrypted", 5, "contains a ransom note", "T1486"),
+    ("nkbihfbeogaeaoehlefnkodbefgpgknn", 3, "reads a crypto wallet", "T1005"), // MetaMask's folder
+    ("telegram desktop\\tdata", 3, "takes over Telegram logins", "T1528"),
+    ("sekurlsa::", 5, "steals Windows passwords", "T1003"),
     ("stratum+tcp://", 4, "mines cryptocurrency", "T1496"),
     ("disablerealtimemonitoring", 3, "switches off Defender", "T1562.001"),
     ("add-mppreference&-exclusion", 3, "tells Defender to skip files", "T1562.001"),
@@ -52,71 +57,171 @@ pub fn signs() -> &'static [super::Rule] {
 }
 const INJECTS: &str = "puts code into other programs";
 const PACKED: &str = "packed to hide its code";
+const HIDES: &str = "[decoded] keeps telling words encrypted";
 /// Section names that well-known packers leave behind.
 const PACKERS: &[&str] = &["upx0", "upx1", ".vmp0", ".vmp1", ".themida", ".winlice", ".aspack", ".mpress1", ".enigma1", ".petite"];
 
 /// How much of a program is searched; the biggest ones are games and installers with their data at the end.
 const MAX_READ: u64 = 32 << 20;
 
-pub fn examine(path: &Path, evidence: &mut Vec<String>) -> (Vec<Reason>, u64) {
-    let mut reasons: Vec<Reason> = Vec::new();
-    let Ok(mut file) = fs::File::open(path) else { return (reasons, 0) };
-    let mut data = Vec::new();
-    if file.by_ref().take(4096).read_to_end(&mut data).is_err() || !super::is_program(&data) || !data.starts_with(b"MZ") {
-        return (reasons, data.len() as u64);
-    }
-    let signature = signature(path, &file, has_certificate(&data));
-    match signature {
-        // Whoever signed it can be held to account; looking for telltale words would only flag honest tools.
-        Signature::Trusted => return (reasons, data.len() as u64),
-        Signature::Tampered => reasons.push((4, "changed after it was signed".into(), "T1553.002")),
-        Signature::Untrusted => reasons.push((1, "signed by someone Windows doesn't trust".into(), "T1553.002")),
-        Signature::None => reasons.push((1, "not signed".into(), "")),
-    }
-    if file.by_ref().take(MAX_READ).read_to_end(&mut data).is_err() {
-        return (reasons, data.len() as u64);
+/// What the checks found.
+#[derive(Default)]
+pub struct Seen {
+    pub reasons: Vec<Reason>,
+    pub evidence: Vec<String>,
+    /// Text that was hidden, for the web addresses in it.
+    pub texts: Vec<String>,
+    pub read: u64,
+}
+
+impl Seen {
+    fn add(&mut self, weight: u32, why: &str, technique: &'static str) {
+        let plain = |w: &str| w.trim_start_matches("[decoded] ").to_string();
+        if !self.reasons.iter().any(|r| plain(&r.1) == plain(why)) {
+            self.reasons.push((weight, why.into(), technique));
+        }
     }
 
-    let add = |reasons: &mut Vec<Reason>, weight: u32, why: &str, technique: &'static str| {
-        if !reasons.iter().any(|r| r.1 == why) {
-            reasons.push((weight, why.into(), technique));
+    fn show(&mut self, line: String) {
+        if self.evidence.len() < 8 && !self.evidence.contains(&line) {
+            self.evidence.push(line);
         }
-    };
+    }
+}
+
+pub fn examine(path: &Path) -> Seen {
+    let mut seen = Seen::default();
+    let Ok(mut file) = fs::File::open(path) else { return seen };
+    let mut data = Vec::new();
+    let started = file.by_ref().take(4096).read_to_end(&mut data).is_ok();
+    seen.read = data.len() as u64;
+    if !started || !super::is_program(&data) || !data.starts_with(b"MZ") {
+        return seen;
+    }
+    match signature(path, &file, has_certificate(&data)) {
+        // Whoever signed it can be held to account; looking for telltale words would only flag honest tools.
+        Signature::Trusted => return seen,
+        Signature::Tampered => seen.add(4, "changed after it was signed", "T1553.002"),
+        Signature::Untrusted => seen.add(1, "signed by someone Windows doesn't trust", "T1553.002"),
+        Signature::None => seen.add(1, "not signed", ""),
+    }
+    let whole = file.by_ref().take(MAX_READ).read_to_end(&mut data).is_ok();
+    seen.read = data.len() as u64;
+    if !whole {
+        return seen;
+    }
     for section in sections(&data) {
         let packer = PACKERS.iter().any(|p| section.name.eq_ignore_ascii_case(p));
         if packer || section.runs && section.body.len() > 4096 && super::entropy(section.body) > 7.2 {
-            add(&mut reasons, 2, PACKED, "T1027.002");
+            seen.add(2, PACKED, "T1027.002");
         }
     }
     if padded(&mut file) {
-        add(&mut reasons, 2, "blown up with empty space to dodge scanners", "T1027.001");
+        seen.add(2, "blown up with empty space to dodge scanners", "T1027.001");
     }
+    contents(&data, "", 0, &mut seen);
+    seen
+}
+
+/// Looks for telltale words in a program, then for anything it keeps encrypted, and in there again.
+/// `label` is "[decoded] " for a program that was itself hidden.
+pub fn contents(data: &[u8], label: &str, depth: usize, seen: &mut Seen) {
     // Wide text is ordinary text with a zero after every letter; the extra zeros at its end keep texts apart.
     let wide: Vec<u8> = (0..data.len()).filter(|&i| data[i] != 0 || i > 0 && data[i - 1] == 0).map(|i| data[i]).collect();
     let signs: Vec<&super::Rule> = signs().iter().chain(&super::local::lists().rules).collect();
     let words: Vec<&str> = signs.iter().flat_map(|s| s.0.split('&')).collect();
-    let (plain_at, wide_at) = (find_all(&data, &words), find_all(&wide, &words));
+    let (plain_at, wide_at) = (find_all(data, &words), find_all(&wide, &words));
+    let (under_key, wide_under_key) = (super::decrypt::hidden_words(data, &words, 1), super::decrypt::hidden_words(data, &words, 2));
     let mut next = 0;
     for &&(parts, weight, why, technique) in &signs {
         let at = next..next + parts.split('&').count();
         next = at.end;
-        if !at.clone().all(|i| plain_at[i].or(wide_at[i]).is_some()) {
+        let open = |i: usize| plain_at[i].or(wide_at[i]).is_some();
+        let hidden = |i: usize| !open(i) && under_key[i].or(wide_under_key[i]).is_some();
+        if !at.clone().all(|i| open(i) || hidden(i)) {
             continue;
         }
-        add(&mut reasons, weight, why, technique);
+        if at.clone().any(hidden) {
+            seen.add(2, HIDES, "T1027");
+            seen.add(weight, &format!("[decoded] {why}"), technique);
+        } else {
+            seen.add(weight, &format!("{label}{why}"), technique);
+        }
         for i in at {
-            let shown = match (plain_at[i], wide_at[i]) {
-                (Some(p), _) => around(&data, p, words[i].len()),
-                (_, Some(p)) => around(&wide, p, words[i].len()),
-                _ => continue,
+            let size = words[i].len();
+            let line = |step: usize, (from, key): (usize, u8)| {
+                let text: Vec<u8> = data[from.saturating_sub(40 * step)..].iter().take((size + 120) * step).map(|b| b ^ key).filter(|&b| step == 1 || b != 0).collect();
+                let at = find_all(&text, &[words[i]])[0];
+                format!("decoded: {}", at.map_or(words[i].into(), |at| around(&text, at, size)))
             };
-            let shown = format!("contains: {shown}");
-            if evidence.len() < 8 && !evidence.contains(&shown) {
-                evidence.push(shown);
-            }
+            seen.show(match (plain_at[i], wide_at[i], under_key[i], wide_under_key[i]) {
+                (Some(p), ..) => format!("contains: {}", around(data, p, size)),
+                (_, Some(p), ..) => format!("contains: {}", around(&wide, p, size)),
+                (_, _, Some(k), _) => line(1, k),
+                (.., Some(k)) => line(2, k),
+                _ => continue,
+            });
         }
     }
-    (reasons, data.len() as u64)
+    if depth >= 3 {
+        return;
+    }
+    let found = super::unhide::unhide(&encoded_text(data), super::Lang::PowerShell, &|t| !telling(t, 3).is_empty());
+    for text in found.layers.iter().skip(1) {
+        // Text that a program bothers to encode: commands count here as they do in a script.
+        for (rule, line) in telling(text, 3) {
+            seen.add(2, HIDES, "T1027");
+            seen.add(rule.1, &format!("[decoded] {}", rule.2), rule.3);
+            seen.show(format!("decoded: {line}"));
+        }
+    }
+    seen.texts.extend(found.layers.into_iter().skip(1).take(50));
+    for program in super::decrypt::hidden_programs(data).iter().chain(&found.programs) {
+        seen.add(5, "[decoded] carries a hidden program", "T1027.009");
+        contents(program, "[decoded] ", depth + 1, seen);
+    }
+}
+
+/// The rules of at least this weight that a text matches, scripts' and programs' alike, with the line that shows it.
+fn telling(text: &str, weight: u32) -> Vec<(&'static super::Rule, String)> {
+    let low = text.to_ascii_lowercase();
+    let matches = |r: &&super::Rule| r.1 >= weight && r.0.split('&').all(|w| low.contains(w));
+    let shown = |r: &'static super::Rule| {
+        let at = r.0.split('&').next().and_then(|w| low.find(w)).unwrap_or(0);
+        let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+        (r, super::snippet(text[start..].lines().next().unwrap_or("").trim_end(), at - start))
+    };
+    super::rules().iter().chain(signs()).chain(&super::local::lists().rules).filter(matches).map(shown).collect()
+}
+
+/// The texts in a program that could be data in disguise (base64, hex, and keys for them), as lines `unhide` can read.
+fn encoded_text(data: &[u8]) -> String {
+    const MOST: usize = 4 << 20;
+    let mut text = String::new();
+    // Names the program calls by stand in the open, and tell which kinds of wrapping to expect.
+    for (word, at) in ["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"].iter().zip(find_all(data, &["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"])) {
+        if at.is_some() {
+            text += &format!("# {} {word}\n", if word.starts_with("aes") { "aes" } else { "" });
+        }
+    }
+    let keys = text.contains("aes") || text.contains("rijndael");
+    let mut known = HashSet::new();
+    let usable = |b: &u8| b.is_ascii_alphanumeric() || b"+/=".contains(b);
+    let mut keep = |run: &[u8]| {
+        let useful = run.len() >= 40 || keys && matches!(run.len(), 16 | 24 | 32);
+        if useful && text.len() + run.len() < MOST && known.insert(run.to_vec()) {
+            text += &format!("'{}'\n", String::from_utf8_lossy(run));
+        }
+    };
+    data.split(|b| !usable(b)).for_each(&mut keep);
+    // Wide text is read in pairs: .NET puts a length right before it, which can look like one more letter.
+    let mut at = 0;
+    while at + 1 < data.len() {
+        let run: Vec<u8> = data[at..].chunks_exact(2).take_while(|p| p[1] == 0 && usable(&p[0])).map(|p| p[0]).collect();
+        at += (run.len() * 2).max(1);
+        keep(&run);
+    }
+    text
 }
 
 // ---------- inside the file ----------
@@ -211,36 +316,6 @@ pub fn read_hashes(list: &str) -> HashSet<[u8; 32]> {
             Some(hash)
         })
         .collect()
-}
-
-pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
-    let mut hash = [0; 32];
-    let size = u32::try_from(data.len()).ok()?;
-    // SAFETY: the pointers and lengths describe `data` and `hash`, and there is no key.
-    let status = unsafe { BCryptHash(BCRYPT_SHA256, null(), 0, data.as_ptr(), size, hash.as_mut_ptr(), 32) };
-    (status == 0).then_some(hash)
-}
-
-/// AES in its usual mode (CBC). None if the key is wrong, which the padding at the end gives away.
-pub fn decrypt_aes(key: &[u8], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
-    let mut start = start.to_vec(); // Windows changes it while working
-    let mut plain = vec![0; data.len()];
-    let mut size = 0;
-    let mut handle = null_mut();
-    // SAFETY: every pointer comes with its length, and the key handle is closed after its only use.
-    let ok = unsafe {
-        if BCryptGenerateSymmetricKey(BCRYPT_AES_CBC, &mut handle, null_mut(), 0, key.as_ptr(), key.len() as u32, 0) != 0 {
-            return None;
-        }
-        let status = BCryptDecrypt(
-            handle, data.as_ptr(), u32::try_from(data.len()).ok()?, null(), start.as_mut_ptr(), start.len() as u32,
-            plain.as_mut_ptr(), plain.len() as u32, &mut size, 1,
-        );
-        BCryptDestroyKey(handle);
-        status == 0
-    };
-    plain.truncate(size as usize);
-    ok.then_some(plain)
 }
 
 // ---------- signatures ----------
@@ -343,8 +418,6 @@ unsafe fn verify(choice: u32, info: *const c_void) -> u32 {
 #[repr(C)]
 struct Guid(u32, u16, u16, [u8; 8]);
 const VERIFY_V2: Guid = Guid(0x00AA_C56B, 0xCD44, 0x11d0, [0x8C, 0xC2, 0x00, 0xC0, 0x4F, 0xC2, 0x95, 0xEE]);
-const BCRYPT_SHA256: *const c_void = 0x41 as *const c_void;
-const BCRYPT_AES_CBC: *const c_void = 0x1a1 as *const c_void;
 
 /// WINTRUST_FILE_INFO
 #[repr(C)]
@@ -406,14 +479,6 @@ unsafe extern "system" {
     fn CryptCATAdminReleaseContext(admin: *mut c_void, flags: u32) -> i32;
 }
 
-#[link(name = "bcrypt")]
-unsafe extern "system" {
-    fn BCryptGenerateSymmetricKey(algorithm: *const c_void, key: *mut *mut c_void, object: *mut u8, object_size: u32, secret: *const u8, secret_size: u32, flags: u32) -> i32;
-    fn BCryptDecrypt(key: *mut c_void, data: *const u8, size: u32, padding: *const c_void, start: *mut u8, start_size: u32, out: *mut u8, out_size: u32, written: *mut u32, flags: u32) -> i32;
-    fn BCryptDestroyKey(key: *mut c_void) -> i32;
-    fn BCryptHash(algorithm: *const c_void, key: *const u8, key_size: u32, data: *const u8, size: u32, hash: *mut u8, hash_size: u32) -> i32;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -437,7 +502,7 @@ mod tests {
         data[middle] ^= 1;
         fs::write(&changed, &data).unwrap();
         assert_eq!(check(&changed), Signature::Tampered);
-        let (reasons, _) = examine(&changed, &mut Vec::new());
+        let reasons = examine(&changed).reasons;
         assert!(reasons.iter().any(|r| r.1 == "changed after it was signed"), "{reasons:?}");
         let mut data = fs::read(r"C:\Windows\System32\notepad.exe").unwrap();
         let middle = data.len() / 2;
@@ -455,7 +520,7 @@ mod tests {
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let list = read_hashes(&format!("# first,sha256\n\"2026-01-01\",\"{}\"\nnot a hash", abc.to_uppercase()));
         assert_eq!(list.len(), 1);
-        assert!(list.contains(&sha256(b"abc").unwrap()));
+        assert!(list.contains(&crate::decrypt::sha256(b"abc").unwrap()));
     }
 
     #[test]

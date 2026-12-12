@@ -49,6 +49,8 @@ struct Job {
     title: String,
     /// Found by watching, not asked for: likely malware may be locked away at once, and the user gets a message.
     new: bool,
+    /// Opens locked ZIPs. Only kept for this one scan.
+    password: String,
     at: Instant,
 }
 
@@ -249,9 +251,13 @@ impl App {
     // ---------- scanning ----------
 
     fn queue(&self, paths: Vec<PathBuf>, title: &str, new: bool) {
+        self.queue_with(paths, title, new, "");
+    }
+
+    fn queue_with(&self, paths: Vec<PathBuf>, title: &str, new: bool, password: &str) {
         if !paths.is_empty() {
             self.state().queued += 1;
-            let _ = self.jobs.lock().unwrap().send(Job { paths, title: title.into(), new, at: Instant::now() });
+            let _ = self.jobs.lock().unwrap().send(Job { paths, title: title.into(), new, password: password.into(), at: Instant::now() });
         }
     }
 
@@ -267,7 +273,7 @@ impl App {
             }
             s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
         }
-        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).env("FANGSCAN_PASSWORD", &job.password).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
             Ok(child) => child,
             Err(_) => return self.state().running = None,
         };
@@ -468,6 +474,15 @@ impl App {
             }
             "/api/dismiss" if listed() => {
                 self.forget(&body);
+                done(ok())
+            }
+            "/api/unlock" => {
+                // "path|password": no Windows path can contain the line.
+                let (path, password) = body.split_once('|')?;
+                if password.is_empty() || password.contains('\0') || !self.state().hits.iter().any(|h| h.path == path) {
+                    return None;
+                }
+                self.queue_with(vec![PathBuf::from(path)], &name_of(path), false, password);
                 done(ok())
             }
             "/api/undo" => done(self.restore(&body, false)),

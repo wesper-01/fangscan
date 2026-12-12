@@ -104,23 +104,48 @@ write('malware/listed.exe', listed);
 fs.writeFileSync(path.join(__dirname, 'known-bad.txt'), `# A stand-in for a list of malware hashes; only harness samples are in it.\n${crypto.createHash('sha256').update(listed).digest('hex')}\n`);
 
 // ---------- ZIP files ----------
-function zip(files, { locked = false } = {}) {
+// The classic ZIP cipher, and the AES one that 7-Zip and WinZip use.
+function classicLock(data, password) {
+  let a = 0x12345678, b = 0x23456789, c = 0x34567890;
+  const step = (crc, byte) => ~zlib.crc32(Buffer.from([byte]), ~crc >>> 0) >>> 0;
+  const update = byte => { a = step(a, byte); b = (Math.imul((b + (a & 0xff)) >>> 0, 134775813) + 1) >>> 0; c = step(c, b >>> 24); };
+  for (const byte of Buffer.from(password)) update(byte);
+  return Buffer.from(data.map(plain => { const t = (c & 0xffff) | 2, byte = plain ^ (Math.imul(t, t ^ 1) >>> 8 & 0xff); update(plain); return byte; }));
+}
+function aesLock(data, password, strength) {
+  const size = 8 + strength * 8, salt = noise('salt' + password, size / 2), keys = crypto.pbkdf2Sync(password, salt, 1000, size * 2 + 2, 'sha1');
+  const block = crypto.createCipheriv('aes-' + size * 8 + '-ecb', keys.subarray(0, size), null);
+  const body = Buffer.from(data);
+  for (let i = 0; i < body.length; i += 16) {
+    const count = Buffer.alloc(16);
+    count.writeUInt32LE(i / 16 + 1);
+    block.update(count).forEach((b, n) => { if (i + n < body.length) body[i + n] ^= b; });
+  }
+  return Buffer.concat([salt, keys.subarray(size * 2), body, crypto.createHmac('sha1', keys.subarray(size, size * 2)).update(body).digest().subarray(0, 10)]);
+}
+// `locked`: a password nobody can know. `password`: the classic lock, or AES with `strength` 1 to 3. `open` names stay unlocked.
+function zip(files, { locked: noKey = false, password = '', strength = 0, open = [] } = {}) {
   const parts = [], list = [];
   let at = 0;
   for (const [name, body] of files) {
-    const data = Buffer.from(body), packed = locked ? noise(name, data.length) : zlib.deflateRawSync(data), label = Buffer.from(name);
+    const data = Buffer.from(body), label = Buffer.from(name), plain = zlib.deflateRawSync(data), crc = zlib.crc32(data);
+    const locked = (noKey || password) && !open.includes(name), aes = locked && strength;
+    const packed = !locked ? plain : noKey ? noise(name, data.length) : aes ? aesLock(plain, password, strength)
+      : classicLock(Buffer.concat([noise(name, 11), Buffer.from([crc >>> 24]), plain]), password);
+    const extra = aes ? Buffer.from([1, 0x99, 7, 0, 2, 0, 0x41, 0x45, strength, 8, 0]) : Buffer.alloc(0);
     const shared = Buffer.alloc(26);
     shared.writeUInt16LE(20, 0);
     shared.writeUInt16LE(0x800 | (locked ? 1 : 0), 2); // names are UTF-8; locked
-    shared.writeUInt16LE(8, 4);
-    shared.writeUInt32LE(zlib.crc32(data), 10);
+    shared.writeUInt16LE(aes ? 99 : 8, 4);
+    shared.writeUInt32LE(aes ? 0 : crc, 10);
     shared.writeUInt32LE(packed.length, 14);
     shared.writeUInt32LE(data.length, 18);
     shared.writeUInt16LE(label.length, 22);
+    shared.writeUInt16LE(extra.length, 24);
     const tail = Buffer.alloc(14);
     tail.writeUInt32LE(at, 10);
-    list.push(Buffer.from('PK\x01\x02\x14\0', 'latin1'), shared, tail, label);
-    const entry = Buffer.concat([Buffer.from('PK\x03\x04'), shared, label, packed]);
+    list.push(Buffer.from('PK\x01\x02\x14\0', 'latin1'), shared, tail, label, extra);
+    const entry = Buffer.concat([Buffer.from('PK\x03\x04'), shared, label, extra, packed]);
     parts.push(entry);
     at += entry.length;
   }
@@ -170,3 +195,31 @@ write('clean/paper.pdf', '%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n
 let doll = zip([['setup.exe', sample('malware/grabber.exe')]]);
 for (const name of ['d', 'c', 'b', 'a']) doll = zip([[name + '.zip', doll]]);
 write('suspicious/matryoshka.zip', doll); // five deep, past where fangscan stops opening
+
+// ---------- locked, but the password is in reach ----------
+write('malware/mail.zip', zip([['setup.exe', sample('malware/grabber.exe')]], { password: 'infected' }));
+write('malware/Invoice pass 7741.zip', zip([['Invoice.exe', sample('malware/locker.exe')]], { password: '7741', strength: 3 }));
+write('malware/noted.zip', zip([['read me.txt', 'Hello! The password is: Blue-Sky77.\r\n'], ['game/start.exe', sample('malware/injector.exe')]], { password: 'Blue-Sky77', strength: 1, open: ['read me.txt'] }));
+write('malware/wrapped.zip', zip([['password 5150.txt', ''], ['inner.zip', zip([['run.js', sample('evasive/update.js')]], { password: '5150' })]]));
+write('suspicious/unguessed.zip', zip([['setup.exe', sample('malware/grabber.exe')]], { password: 'Correct-Horse', strength: 3 })); // the app test knows it
+write('suspicious/guessed.zip', zip([['tool.exe', sample('clean/tool.exe')]], { password: '1234' }));
+write('clean/holiday.zip', zip([['beach.jpg', sample('clean/photo.jpg')], ['plan.txt', 'Fly on Monday.']], { password: '1234', strength: 3 }));
+
+// ---------- programs that keep things encrypted ----------
+const repeat = (data, key) => Buffer.from(data.map((b, i) => b ^ key[i % key.length]));
+const stub = 'This program cannot be run in DOS mode.';
+const withStub = name => { const p = Buffer.from(sample(name)); p.write(stub, 0x4e - 0x00, 'latin1'); p.copyWithin(0x200, 0x80, 0x1c0); p.writeUInt32LE(0x200, 0x3c); return p; };
+const hiddenProgram = withStub('malware/locker.exe');
+write('malware/payload.dat', sample('malware/injector.exe'));
+write('malware/whisper.exe', program([['.text', code, true], ['.rdata', repeat(wide('\\Google\\Chrome\\User Data\\', 'Default\\Login Data', 'https://discord.com/api/webhooks/0/x'), [0x5a])], ['.idata', repeat(words('CryptUnprotectData'), [0x33])]]));
+write('malware/carrier.exe', program([['.text', code, true], ['.rsrc', repeat(hiddenProgram, noise('thirteen', 13))]]));
+write('malware/textual.exe', program([['.text', code, true], ['.rsrc', wide('config', hiddenProgram.toString('base64'), 'end')]]));
+write('malware/command.exe', program([['.text', code, true], ['.rsrc', wide('run', base64(fetchAndRun('c'), 'utf16le'), 'end')]]));
+{
+  // .NET writes the length right before each text, where it can look like a letter.
+  const net = t => { const n = t.length * 2 + 1; return Buffer.concat([Buffer.from(n < 128 ? [n] : [128 | n >> 8, n & 255]), Buffer.from(t, 'utf16le'), Buffer.alloc(1)]); };
+  const key = noise('exe key', 32), start = noise('exe start', 16), cipher = crypto.createCipheriv('aes-256-cbc', key, start);
+  const body = Buffer.concat([cipher.update(zlib.gzipSync(hiddenProgram)), cipher.final()]);
+  write('malware/vault.exe', program([['.text', words('RijndaelManaged', 'GZipStream'), true], ['.rsrc', Buffer.concat([key, start, body].map(b => net(b.toString('base64'))))]]));
+}
+write('clean/settings.exe', program([['.text', code, true], ['.rdata', words('AesManaged', 'DeflateStream', base64('{"server":"files.example.com","retries":3,"folders":["Documents","Pictures"]}'), noise('cert', 600).toString('base64'))], ['.data', repeat(words('Welcome back! Your settings were saved.', 'https://example.com/help'), [0x5a])]]));
