@@ -1,0 +1,6 @@
+// A build tool: starts programs, waits a while, and opens the result.
+const { execFileSync, spawn } = require('child_process');
+const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD']).toString().trim();
+const server = spawn('node', ['server.js'], { stdio: 'inherit' });
+setTimeout(() => server.kill(), 600000);
+console.log('Serving ' + branch);

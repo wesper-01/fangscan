@@ -1,0 +1,4 @@
+@echo off
+rem Collects settings for the support team. It only looks.
+reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /s > "%TEMP%\run.txt"
+schtasks /query /FO LIST > "%TEMP%\tasks.txt"

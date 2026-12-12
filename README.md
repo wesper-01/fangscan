@@ -48,7 +48,7 @@ Plenty of malware checks whether it's being analysed and does nothing if so. fan
 2. If it only misbehaves on the "real PC", it's evasive.
 3. Eleven more runs then each add one sandbox sign to the real PC: VM hardware, one CPU core, little memory, a small disk, a small screen, a sandbox-style name, a computer that just started, VM or analysis programs, a robot-driven browser, nobody moving the mouse, a sleep that ends early. When one of them makes the script stop, the report names it under "Plays dead when it sees".
 
-Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes a few seconds per script, so scripts over 512 KB are left out, and scans of more than 2,000 files only do it for scripts with a clear warning sign.
+Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes a few seconds per script, so scripts over 512 KB are left out and can hide in their size, and scans of more than 2,000 files only do it for scripts with a clear warning sign.
 
 The sandbox holds no real data, so private data is just its own name. When a script sends `document.cookie` or all of `process.env` to a website, that name shows up in the request, and the report says what was sent where.
 
@@ -69,7 +69,9 @@ For a password-protected ZIP, fangscan tries passwords that malware often uses, 
 
 Most files in a ZIP are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
 
-In web code, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it.
+In JavaScript, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it. A small script that names such tools and can't be run is marked as suspicious, since nobody saw what it does.
+
+A script with a signature Windows trusts, such as the ones that come with Windows and Office, is cleared, unless its name is a disguise or it is on one of your lists. Changing one letter breaks the signature. Inside a ZIP, signatures on scripts aren't checked.
 
 ## Uninstall
 

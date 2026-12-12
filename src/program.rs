@@ -224,6 +224,14 @@ fn encoded_text(data: &[u8]) -> String {
     text
 }
 
+/// Whether Windows trusts the signature on a script: in the file, or in a catalog for those that come with Windows.
+pub fn signed_script(path: &Path, text: &[u8]) -> bool {
+    let wide = text.starts_with(&[0xff, 0xfe]);
+    let plain: Vec<u8> = if wide { text.iter().copied().step_by(2).collect() } else { Vec::new() };
+    let embedded = find_all(if wide { &plain } else { text }, &["begin signature block"])[0].is_some();
+    fs::File::open(path).is_ok_and(|file| signature(path, &file, embedded) == Signature::Trusted)
+}
+
 // ---------- inside the file ----------
 
 struct Section<'a> {

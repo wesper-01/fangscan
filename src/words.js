@@ -45,7 +45,7 @@ const SIGNS = [
   [["T1027", "T1140", "T1497.003"], "Hides what it really does"],
 ];
 // Findings without a technique that are clear enough to show as they are.
-const CLEAR = /^(on your list|contacts an address|blocked by|more ZIPs|tries to unpack|the only file in|locked to keep)|\(your rule\)$/;
+const CLEAR = /^(on your list|contacts an address|blocked by|more ZIPs|tries to unpack|the only file in|locked to keep|mentions tools)|\(your rule\)$/;
 function signsOf(f) {
   const has = ids => f.techniques.some(t => ids.some(id => t === id || t.startsWith(id + ".")));
   const signs = isEvasive(f) ? ["Acts harmless when it thinks it's being checked"] : [];

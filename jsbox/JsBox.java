@@ -423,7 +423,8 @@ public class JsBox {
         double n = ms == null ? 0 : Context.toNumber(ms);
         if (!(n > 0)) return;
         if (Boolean.TRUE.equals(profile.get("clock"))) skewMs += (long) Math.min(n, 1e12);
-        if (n >= 30_000) log("long-sleep: " + what + " " + (long) n + " ms");
+        // A timer lets the rest run on, as in any web page; only a real sleep keeps a sandbox waiting.
+        if (n >= 30_000) log((what.toLowerCase().contains("sleep") ? "long-sleep: " : "timer: ") + what + " " + (long) n + " ms");
     }
 
     /** Fake host object: any property is another Spy, every call / new / write is logged and goes nowhere. */
