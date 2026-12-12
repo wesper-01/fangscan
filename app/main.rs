@@ -49,6 +49,7 @@ struct Job {
     title: String,
     /// Found by watching, not asked for: likely malware may be locked away at once, and the user gets a message.
     new: bool,
+    at: Instant,
 }
 
 #[derive(Default)]
@@ -66,7 +67,8 @@ struct State {
     paused: bool,
     running: Option<Progress>,
     child: Option<Child>,
-    stopped: bool,
+    /// When Stop was last pressed: it ends every scan asked for before that, also those still in line.
+    stopped: Option<Instant>,
     queued: usize,
     hits: Vec<Hit>,
     /// Goes up whenever `hits` changes, so the window knows when to fetch them again.
@@ -220,6 +222,10 @@ impl App {
                     waiting.insert(path, Instant::now());
                 }
             }
+            // Files that arrive during a scan go together afterwards, instead of as many small scans.
+            if { let s = self.state(); s.running.is_some() || s.queued > 0 } {
+                continue;
+            }
             let ready: Vec<PathBuf> = waiting.iter().filter(|(p, t)| t.elapsed() >= QUIET && (!p.exists() || can_read(p))).map(|(p, _)| p.clone()).collect();
             ready.iter().for_each(|p| _ = waiting.remove(p));
             let mut ready: Vec<PathBuf> = ready.into_iter().filter(|p| p.exists()).collect();
@@ -245,16 +251,20 @@ impl App {
     fn queue(&self, paths: Vec<PathBuf>, title: &str, new: bool) {
         if !paths.is_empty() {
             self.state().queued += 1;
-            let _ = self.jobs.lock().unwrap().send(Job { paths, title: title.into(), new });
+            let _ = self.jobs.lock().unwrap().send(Job { paths, title: title.into(), new, at: Instant::now() });
         }
     }
 
     fn scan(&self, job: Job) {
         let started = Instant::now();
+        let stopped = |s: &State| s.stopped.is_some_and(|t| t > job.at);
+        let clean = || job.paths.iter().filter(|p| p.parent() == Some(&self.data)).for_each(|batch| _ = fs::remove_dir_all(batch)); // only copies
         {
             let mut s = self.state();
             s.queued -= 1;
-            s.stopped = false;
+            if stopped(&s) {
+                return clean();
+            }
             s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
         }
         let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
@@ -262,7 +272,13 @@ impl App {
             Err(_) => return self.state().running = None,
         };
         let out = child.stdout.take().unwrap();
-        self.state().child = Some(child);
+        {
+            let mut s = self.state();
+            if stopped(&s) {
+                let _ = child.kill(); // Stop was pressed while it started
+            }
+            s.child = Some(child);
+        }
         let (mut hits, mut files) = (Vec::new(), 0);
         for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
@@ -279,16 +295,14 @@ impl App {
                 hits.push(hit);
             }
         }
-        for batch in job.paths.iter().filter(|p| p.parent() == Some(&self.data)) {
-            let _ = fs::remove_dir_all(batch); // only copies
-        }
+        clean();
         let mut s = self.state();
         if let Some(mut child) = s.child.take() {
             drop(s);
             let _ = child.wait();
             s = self.state();
         }
-        let stopped = std::mem::take(&mut s.stopped);
+        let stopped = stopped(&s);
         s.running = None;
         let count = |bad: bool| hits.iter().filter(|h| (h.score >= MALWARE) == bad).map(|h| &h.path).collect::<HashSet<_>>().len();
         let (bad, odd) = (count(true), count(false));
@@ -323,7 +337,7 @@ impl App {
 
     fn stop(&self) {
         let mut s = self.state();
-        s.stopped = true;
+        s.stopped = Some(Instant::now());
         if let Some(child) = &mut s.child {
             let _ = child.kill();
         }

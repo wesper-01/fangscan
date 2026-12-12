@@ -6,139 +6,141 @@
 <title>fangscan</title>
 <link rel="icon" href="/icon.png">
 <style>
+/* The reasons behind these choices are in DESIGN.md. */
 :root {
   color-scheme: dark;
-  --ground: #0c0e0f; --side: #111415; --panel: #16191b; --raised: #1e2426; --line: #23292b; --edge: #3d4649; --dim: #2f383b;
-  --text: #eceff0; --soft: #b7c0c2; --mute: #a3aeb0; --act: #86c8ff; --danger: #ff8a6b; --check: #f2c14e;
+  --ground: #12100e; --panel: #1b1815; --raised: #25211c; --line: #332d27; --edge: #71665a;
+  --text: #efe8dc; --soft: #cbc2b4; --mute: #a89f92; --brass: #c9ad7c; --danger: #e58a6c; --check: #c9ad7c; --safe: #efe8dc;
+  --serif: "Sitka Banner", "Sitka Display", Sitka, Constantia, Georgia, serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; min-height: 100vh; display: flex; flex-wrap: wrap; background: var(--ground); color: var(--text);
-  font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-variant-numeric: lining-nums; }
+button { font-variant-numeric: inherit; }
 h1, h2, p, ul, ol { margin: 0; }
-h1 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.12; font-weight: 600; letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere; }
-h2 { font-size: 20px; font-weight: 600; }
-h2.small { font-size: 17px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(36px, 4.6vw, 52px); line-height: 1.08; letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-family: var(--serif); font-weight: 400; font-size: 25px; line-height: 1.25; }
 button { font: inherit; color: var(--text); cursor: pointer; }
-:focus-visible { outline: 2px solid var(--act); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; }
 .mute { color: var(--mute); } .soft { color: var(--soft); }
 .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; }
-.button { min-height: 48px; padding: 0 22px; border: 1px solid var(--edge); border-radius: 10px; background: transparent; font-weight: 500; }
-.button.main { border-color: var(--act); background: var(--act); color: var(--ground); font-weight: 600; }
-.button:hover, .link:hover, .row:hover, .tab:hover { background: var(--raised); }
-.button.main:hover { background: #b5ddff; border-color: #b5ddff; }
-.link { min-height: 44px; margin-left: -12px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--act); font-weight: 500; }
-.panel { padding: 22px 24px; border-radius: 16px; background: var(--panel); }
-.bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px; }
+.button { min-height: 48px; padding: 0 24px; border: 1px solid var(--edge); border-radius: 3px; background: transparent; font-weight: 500; transition: background .15s, border-color .15s; }
+.button:hover { background: var(--raised); border-color: var(--mute); }
+.button.main { border-color: var(--text); background: var(--text); color: var(--ground); font-weight: 600; }
+.button.main:hover { background: #fffaf0; border-color: #fffaf0; }
+.link { min-height: 44px; padding: 0; border: 0; background: none; color: var(--soft); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 5px; }
+.link:hover { color: var(--text); text-decoration-color: var(--text); }
+.bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .bar > :first-child { flex: 1 1 380px; min-width: 0; }
 .group { display: flex; flex-wrap: wrap; gap: 12px; }
+.lead { margin-top: 16px; font-size: 18px; color: var(--soft); max-width: 52ch; text-wrap: pretty; }
 
-nav { flex: 1 1 216px; padding: 24px 16px; display: flex; flex-direction: column; gap: 28px; background: var(--side); border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 19px; font-weight: 600; }
-.tabs { display: flex; flex-direction: column; gap: 4px; }
-.tab { min-height: 44px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; border: 0; border-radius: 8px; background: transparent; color: var(--soft); font-weight: 500; text-align: left; }
-.tab[aria-current] { background: var(--raised); color: var(--text); }
-.watch { margin-top: auto; padding: 14px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
-.watch .button { min-height: 44px; font-size: 14px; }
-main { flex: 999 1 560px; min-width: 0; padding: clamp(24px, 4vw, 48px); }
-#screen, #toast { max-width: 960px; margin: 0 auto; }
+.top, main { max-width: 1160px; margin: 0 auto; padding: 0 clamp(20px, 4vw, 48px); }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 36px; padding-top: 18px; padding-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 12px; font-family: var(--serif); font-size: 23px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 26px; }
+.tab { min-height: 44px; padding: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--mute); }
+.tab:hover { color: var(--text); }
+.tab span:first-child { padding: 3px 0; border-bottom: 1px solid transparent; }
+.tab[aria-current] { color: var(--text); } .tab[aria-current] span:first-child { border-color: var(--text); }
+.watch { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 14px; color: var(--mute); }
+main { padding-top: clamp(28px, 5vw, 64px); padding-bottom: 72px; }
 
-.two { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 20px; }
-.risk { flex: 1 1 280px; text-align: center; }
-.risk svg { display: block; width: 100%; max-width: 250px; margin: 0 auto; }
-.risk strong { display: block; margin-top: 10px; font-size: 22px; font-weight: 600; }
-.risk .button { min-height: 44px; margin-top: 12px; }
-.arc { fill: none; stroke: var(--dim); stroke-width: 14; transition: stroke .4s; }
-.needle { fill: var(--text); transform: rotate(-90deg); transform-origin: 120px 120px; transition: transform .9s cubic-bezier(.3, 1.4, .5, 1); }
-.week { flex: 2 1 400px; min-width: 0; display: flex; flex-direction: column; }
-.week svg { display: block; width: 100%; margin-top: auto; padding-top: 14px; overflow: visible; }
-.week .line { fill: none; stroke: var(--act); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1200; animation: draw 1.4s ease-out both; }
-.week .dot { fill: var(--act); transform-box: fill-box; transform-origin: center; animation: pulse 2s ease-in-out infinite; }
-.days { margin-top: 4px; display: flex; justify-content: space-between; font-size: 13px; color: var(--mute); }
-@keyframes draw { from { stroke-dashoffset: 1200; } to { stroke-dashoffset: 0; } }
-@keyframes pulse { 50% { transform: scale(1.5); } }
+.hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: 40px 72px; }
+.hero h1 { font-size: clamp(44px, 6.6vw, 80px); line-height: 1; }
+.hero .group { margin-top: 32px; }
+.gauge { text-align: center; }
+.gauge svg { display: block; width: 100%; max-width: 420px; margin: 0 auto; overflow: visible; }
+.gauge strong { display: block; margin-top: 6px; font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 1.2; }
+.tick { stroke: var(--edge); stroke-width: 1.5; transition: stroke .5s; } .tick.long { stroke-width: 2; }
+.needle { transform: rotate(-90deg); transform-origin: 200px 200px; transition: transform 1.1s cubic-bezier(.22, 1.25, .4, 1); }
 
-.drop { position: relative; margin-top: 20px; min-height: 320px; padding: 108px 24px 88px; overflow: hidden; border-radius: 16px; background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; transition: background .15s; }
-.drop.over { background: #1d2b36; }
-.drop strong { display: block; font-size: 22px; font-weight: 600; }
-.drop .group { justify-content: center; }
-.drop .button:not(.main) { background: var(--panel); }
-.jaw { position: absolute; left: 50%; transition: transform .25s ease-out; }
-.jaw path { fill: var(--text); }
+.waiting { margin-top: clamp(40px, 6vw, 72px); }
+.mouth { position: relative; margin-top: clamp(40px, 6vw, 72px); height: 340px; overflow: hidden; border-radius: 3px; background: var(--panel); display: grid; place-content: center; text-align: center; transition: background .2s; }
+.mouth.over { background: var(--raised); }
+.mouth h2 { font-size: 28px; } .mouth .group { margin-top: 6px; justify-content: center; gap: 0 28px; }
+.jaw { overflow: visible; position: absolute; left: 50%; transition: transform .3s ease-out; }
 .jaw.up { top: -60px; width: 360px; height: 156px; margin-left: -180px; }
 .jaw.down { bottom: -47px; width: 280px; height: 121px; margin-left: -140px; transform: scaleY(-1); }
-.drop.over .up { transform: translateY(-14px); } .drop.over .down { transform: translateY(14px) scaleY(-1); }
-.checks { margin-top: 32px; }
-.checks div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.checks div > :first-child { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.checks .result { font-size: 14px; font-weight: 500; }
-.checks time { flex: 0 0 96px; font-size: 14px; color: var(--mute); text-align: right; }
+.mouth.over .up { transform: translateY(-14px); } .mouth.over .down { transform: translateY(14px) scaleY(-1); }
 
-.bite { flex: 2 1 400px; min-width: 0; position: relative; height: 250px; overflow: hidden; border-radius: 16px; background: var(--panel); }
-.track { position: relative; margin-top: 32px; height: 4px; border-radius: 2px; background: #2a3134; }
-.fill { position: relative; width: 0; height: 4px; border-radius: 2px; background: var(--act); transition: width .25s ease-out; }
-.fill::after { content: ""; position: absolute; right: -8px; top: -6px; width: 16px; height: 16px; border-radius: 8px; background: var(--act); border: 3px solid var(--ground); }
-.percent { font-size: 44px; line-height: 1; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.live { margin-top: 28px; }
+.ledger { margin-top: clamp(48px, 7vw, 88px); display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 48px 72px; }
+.week svg { display: block; width: 100%; margin-top: 28px; overflow: visible; }
+.week .line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1200; animation: draw 1.4s ease-out both; }
+.days { margin-top: 10px; display: flex; justify-content: space-between; font-size: 13px; color: var(--mute); }
+.days span { width: 44px; text-align: center; } .days b { display: block; font-weight: 400; color: var(--text); font-size: 14px; font-variant-numeric: tabular-nums; }
+@keyframes draw { from { stroke-dashoffset: 1200; } to { stroke-dashoffset: 0; } }
+.checks > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.checks > h2 { margin-bottom: 12px; }
+.checks span:first-child { overflow-wrap: anywhere; } .checks .result, .checks time { font-size: 14px; } .checks time { text-align: right; color: var(--mute); }
 
-.list { margin-top: 28px; display: flex; flex-direction: column; gap: 12px; }
-.row { width: 100%; padding: 18px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; border: 0; border-radius: 12px; background: var(--panel); text-align: left; }
-.row .kind { flex: 0 0 132px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.percent { font-family: var(--serif); font-size: clamp(64px, 10vw, 120px); line-height: .9; letter-spacing: -.03em; font-variant-numeric: tabular-nums lining-nums; }
+.track { position: relative; margin: 34px 8px 0 0; height: 2px; background: var(--line); }
+.fill { position: relative; width: 0; height: 2px; background: var(--brass); transition: width .25s ease-out; }
+.fill::after { content: ""; position: absolute; right: -7px; top: -5px; width: 12px; height: 14px; background: var(--text); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+
+.list { margin-top: 32px; border-top: 1px solid var(--line); }
+.row { width: 100%; padding: 22px 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+button.row:hover { background: var(--panel); }
+.row .kind { flex: 0 0 118px; display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; }
 .row .kind svg { width: 16px; height: 16px; flex: none; }
 .row .what { flex: 1 1 300px; min-width: 0; }
-.row b { display: block; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
-.row .go { font-size: 15px; font-weight: 500; color: var(--act); }
-div.row:hover { background: var(--panel); }
+.row b { display: block; font-family: var(--serif); font-weight: 400; font-size: 23px; line-height: 1.25; overflow-wrap: anywhere; }
+.row .go { color: var(--soft); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 5px; }
 .row .button { min-height: 44px; }
-.empty { padding: 48px 24px; border-radius: 12px; background: var(--panel); text-align: center; }
+.empty { padding: 56px 0; } .empty b { display: block; font-family: var(--serif); font-weight: 400; font-size: 25px; }
 
-.file { margin-top: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 40px; }
-.pick { margin-top: 12px; display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--panel); }
-.pick button { flex: 1 1 0; min-height: 44px; border: 0; border-radius: 9px; background: transparent; color: var(--soft); font-weight: 600; }
+.file { margin-top: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 48px 72px; }
+.pick { margin-top: 18px; display: flex; border: 1px solid var(--edge); border-radius: 3px; }
+.pick button { flex: 1 1 0; min-height: 48px; border: 0; background: transparent; color: var(--soft); font-weight: 600; }
+.pick button:hover { color: var(--text); background: var(--panel); }
 .pick button[aria-pressed=true] { background: var(--text); color: var(--ground); }
-.steps { margin-top: 18px; padding: 0; list-style: none; counter-reset: n; display: flex; flex-direction: column; gap: 16px; }
-.steps > li { position: relative; padding-left: 34px; color: var(--soft); counter-increment: n; }
-.steps > li::before { content: counter(n); position: absolute; left: 0; color: var(--act); font-family: "Cascadia Mono", Consolas, monospace; }
-details summary { cursor: pointer; color: var(--act); width: fit-content; padding: 6px 0; }
-pre { margin: 6px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--panel); color: var(--soft); font: 13px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-.signs { margin-top: 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
-.faces { margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px; font-size: 15px; }
-.faces div { padding: 16px; border-radius: 12px; background: var(--panel); color: var(--soft); }
-.faces .real { background: #3a1d15; color: var(--text); }
-.faces b { display: block; color: var(--text); font-weight: 600; } .faces .real b { color: #ff9478; }
-.faces ul { margin-top: 10px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
-.deep { margin-top: 32px; font-size: 15px; }
-.deep h4 { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
-.deep ul { padding-left: 18px; } .deep a { color: var(--act); }
+.steps { margin-top: 24px; padding: 0; list-style: none; counter-reset: n; display: flex; flex-direction: column; gap: 20px; }
+.steps > li { position: relative; padding-left: 40px; color: var(--soft); counter-increment: n; }
+.steps > li::before { content: counter(n); position: absolute; left: 0; top: -5px; color: var(--text); font-family: var(--serif); font-size: 25px; line-height: 1.25; }
+details summary { cursor: pointer; color: var(--soft); width: fit-content; padding: 8px 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 5px; }
+pre { margin: 6px 0 0; padding: 14px 16px; border-radius: 3px; background: var(--panel); color: var(--soft); font: 13px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.signs { margin-top: 18px; padding: 0; list-style: none; }
+.signs li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.faces { margin-top: 32px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); font-size: 15px; }
+.faces div { padding: 20px 22px; background: var(--panel); color: var(--soft); }
+.faces .real { background: #3a1f16; color: var(--text); }
+.faces b { display: block; font-family: var(--serif); font-weight: 400; font-size: 20px; line-height: 1.25; color: var(--text); }
+.faces ul { margin-top: 12px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.deep { margin-top: 48px; font-size: 15px; }
+.deep h4 { margin: 20px 0 4px; font-size: 14px; font-weight: 600; }
+.deep ul { padding-left: 18px; } .deep a { color: var(--text); }
 .deep .behaviour { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 0 32px; }
 .deep .steps code { display: block; color: var(--mute); font: 12.5px/1.5 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
 
-.setting { padding: 18px 0; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid var(--line); }
-.setting b { font-size: 17px; font-weight: 600; } .setting p { font-size: 15px; }
+.settings { margin-top: 32px; border-top: 1px solid var(--line); }
+.setting { padding: 22px 0; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid var(--line); }
+.setting b { font-family: var(--serif); font-weight: 400; font-size: 22px; line-height: 1.3; } .setting p { color: var(--mute); }
 .switch { flex: 0 0 56px; height: 44px; padding: 0; border: 0; background: transparent; }
-.switch i { display: block; width: 52px; height: 30px; padding: 3px; border-radius: 15px; background: var(--edge); transition: background .15s; }
-.switch i::after { content: ""; display: block; width: 24px; height: 24px; border-radius: 12px; background: var(--text); transition: transform .15s; }
-.switch[aria-checked=true] i { background: var(--act); } .switch[aria-checked=true] i::after { background: var(--ground); transform: translateX(22px); }
+.switch i { display: block; width: 52px; height: 28px; padding: 3px; border: 1px solid var(--mute); border-radius: 14px; transition: background .15s; }
+.switch i::after { content: ""; display: block; width: 20px; height: 20px; border-radius: 10px; background: var(--mute); transition: transform .15s; }
+.switch[aria-checked=true] i { background: var(--text); border-color: var(--text); } .switch[aria-checked=true] i::after { background: var(--ground); transform: translateX(24px); }
 
-#toast { position: sticky; bottom: 24px; margin-top: 28px; width: fit-content; max-width: 100%; padding: 8px 8px 8px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; border-radius: 12px; background: var(--text); color: var(--ground); font-weight: 500; overflow-wrap: anywhere; }
-#toast button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: #0b4f82; font-weight: 600; }
-@media (max-width: 620px) { .risk, .week, .bite { flex-basis: 100%; } .drop .jaw.up { margin-left: -180px; } }
+#toast { position: sticky; bottom: 24px; margin: 32px auto 0; width: fit-content; max-width: 100%; padding: 8px 10px 8px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; border-radius: 3px; background: var(--text); color: var(--ground); font-weight: 500; overflow-wrap: anywhere; }
+#toast button { min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: var(--ground); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+#toast button:focus-visible { outline-color: var(--ground); }
+@media (max-width: 820px) { .hero, .ledger { grid-template-columns: minmax(0, 1fr); } .watch { margin-left: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<nav aria-label="Main">
-  <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#eceff0"/></svg>fangscan</div>
-  <div class="tabs" id="tabs"></div>
-  <div class="watch"><div><div id="watch-title"></div><div class="mute" id="watch-text"></div></div><button class="button" id="pause"></button></div>
-</nav>
+<header class="top">
+  <div class="brand"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#efe8dc"/></svg>fangscan</div>
+  <nav class="tabs" id="tabs" aria-label="Main"></nav>
+  <div class="watch"><span id="watch-text"></span><button class="link" id="pause"></button></div>
+</header>
 <main>
-  <div id="screen"></div>
+  <div id="screen"><p class="lead">Opening fangscan…</p></div>
   <div id="toast" role="status" hidden><span></span><button>Undo</button></div>
 </main>
 
-<template id="meter"><svg viewBox="0 0 240 134" role="img"><path class="arc" d="M24 120A96 96 0 0 1 69.1 38.6"/><path class="arc" d="M74.9 35.2A96 96 0 0 1 165.1 35.2"/><path class="arc" d="M170.9 38.6A96 96 0 0 1 216 120"/><path class="needle" d="M120 46C122 80 126 104 131 120A11 11 0 0 1 109 120C114 104 118 80 120 46Z"/></svg></template>
-<template id="jaw"><svg class="jaw" viewBox="0 -60 360 156" aria-hidden="true"><path d="M0 -60H360V2C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2Z"/></svg></template>
+<template id="meter"><svg viewBox="0 0 400 214" role="img"><g class="ticks"></g><g class="needle"><path fill="#efe8dc" d="M200 46C203 104 208 160 215 200A15 15 0 0 1 185 200C192 160 197 104 200 46Z"/></g><circle cx="200" cy="200" r="5" fill="#12100e"/></svg></template>
+<template id="jaw"><svg class="jaw" viewBox="0 -60 360 156" aria-hidden="true"><linearGradient id="bone" gradientUnits="userSpaceOnUse" x1="0" y1="-70" x2="0" y2="46"><stop offset="0" stop-color="#1b1815"/><stop offset=".6" stop-color="#8d8375"/><stop offset="1" stop-color="#efe8dc"/></linearGradient><path fill="url(#bone)" d="M-900 -200H1260V2H360C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2H-900Z"/></svg></template>
 <template id="icon-critical"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 0h6l5 5v6l-5 5H5l-5-5V5zM7 3v6h2V3zM7 11v2h2v-2z"/></svg></template>
 <template id="icon-serious"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0l8 15H0zM7 5v5h2V5zM7 11.5v2h2v-2z"/></svg></template>
 
@@ -165,7 +167,9 @@ const isBad = f => verdictOf(f) === "malware" || isEvasive(f);
 const fresh = f => f.path.startsWith(state.dropped); // a copy of a dropped file: there is nothing to move or trust
 const files = () => [...new Set(hits.map(f => f.path))]; // one ZIP can have several findings
 const badFiles = () => [...new Set(hits.filter(isBad).map(f => f.path))];
-const LEVEL = { safe: ["Safe", "--act", -60, 0], check: ["Take a look", "--check", 0, 1], danger: ["Danger", "--danger", 60, 2] };
+// The meter has 60 marks, 20 for each level. Every waiting file moves the needle one mark further into its zone.
+const LEVEL = { safe: ["Safe", "--safe", 0], check: ["Take a look", "--check", 1], danger: ["Danger", "--danger", 2] };
+const turn = (level, count) => -90 + LEVEL[level][2] * 60 + (level === "safe" ? 30 : 6 + 3 * Math.min(Math.max(count, 1) - 1, 16));
 
 let hide = 0;
 function say(text, undo) {
@@ -179,20 +183,27 @@ function say(text, undo) {
 }
 
 // ---------- pieces ----------
-function meter(level, text) {
-  const [name, color, turn, part] = LEVEL[level], p = el("section", "panel risk"), svg = copy("meter"), strong = el("strong", "", name);
-  svg.setAttribute("aria-label", "Risk: " + name);
-  svg.querySelectorAll(".arc")[part].style.stroke = `var(${color})`;
-  strong.style.color = `var(${color})`;
+function meter(level, count, text) {
+  const p = el("section", "gauge"), svg = copy("meter"), ticks = svg.querySelector(".ticks");
+  for (let i = 0; i <= 60; i++) {
+    const a = (i * 3 - 90) * Math.PI / 180, long = i % 20 === 0, mark = document.createElementNS(svg.namespaceURI, "line"), at = r => [200 + r * Math.sin(a), 200 - r * Math.cos(a)];
+    const [x1, y1] = at(long ? 160 : 172), [x2, y2] = at(188);
+    for (const [k, v] of Object.entries({ x1, y1, x2, y2, class: long ? "tick long" : "tick" })) mark.setAttribute(k, v);
+    ticks.append(mark);
+  }
+  p.append(svg, el("strong"), el("div", "mute"));
   // Two frames later, so the needle swings there instead of starting there.
-  requestAnimationFrame(() => requestAnimationFrame(() => { svg.querySelector(".needle").style.transform = `rotate(${turn}deg)`; }));
-  p.append(svg, strong, el("div", "mute", text));
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (!p.dataset.set) setMeter(p, level, count, text); })); // a running scan may know more by now
+  p.children[1].textContent = LEVEL[level][0];
+  p.lastElementChild.textContent = text;
   return p;
 }
-function setMeter(p, level, text) {
-  const [name, color, turn, part] = LEVEL[level], strong = p.querySelector("strong");
-  p.querySelectorAll(".arc").forEach((a, i) => { a.style.stroke = i === part ? `var(${color})` : ""; });
-  p.querySelector(".needle").style.transform = `rotate(${turn}deg)`;
+function setMeter(p, level, count, text) {
+  const [name, color, part] = LEVEL[level], strong = p.querySelector("strong");
+  p.dataset.set = "yes";
+  p.querySelectorAll(".tick").forEach((t, i) => { t.style.stroke = i >= part * 20 && i <= part * 20 + 20 ? `var(${color})` : ""; });
+  p.querySelector("svg").setAttribute("aria-label", "Risk: " + name + (count ? ", " + plural(count, "file", "files") + " waiting" : ""));
+  p.querySelector(".needle").style.transform = `rotate(${turn(level, count)}deg)`;
   strong.textContent = name;
   strong.style.color = `var(${color})`;
   p.lastElementChild.textContent = text;
@@ -201,18 +212,19 @@ const jaws = () => { const up = copy("jaw"), down = copy("jaw"); up.classList.ad
 function week() {
   const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6 + i); return d; });
   const sums = days.map((d, i) => state.history.filter(([t]) => t * 1000 >= d && (i === 6 || t * 1000 < days[i + 1])).reduce((n, h) => n + h[1], 0));
-  const top = Math.max(...sums, 1), at = (n, i) => [10 + i * 76.67, 100 - n / top * 84];
-  const p = el("section", "panel week"), total = sums.reduce((a, b) => a + b, 0), names = days.map((d, i) => i === 6 ? "Today" : d.toLocaleDateString([], { weekday: "short" }));
+  const top = Math.max(...sums, 1), at = (n, i) => [22 + i * 72.67, 108 - n / top * 96];
+  const p = el("section", "week"), total = sums.reduce((a, b) => a + b, 0), names = days.map((d, i) => i === 6 ? "Today" : d.toLocaleDateString([], { weekday: "short" }));
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const draw = (tag, values) => { const e = document.createElementNS(svg.namespaceURI, tag); for (const k in values) e.setAttribute(k, values[k]); svg.append(e); };
-  svg.setAttribute("viewBox", "0 0 480 112");
+  svg.setAttribute("viewBox", "0 0 480 118");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "Files checked per day: " + names.map((n, i) => n + " " + sums[i]).join(", "));
-  draw("path", { d: "M10 100H470", stroke: "#2a3134", "stroke-width": 1.5 });
+  draw("path", { d: "M22 108H458", stroke: "#332d27" });
   draw("polyline", { class: "line", points: sums.map((n, i) => at(n, i).join(",")).join(" ") });
-  draw("circle", { class: "dot", cx: at(sums[6], 6)[0], cy: at(sums[6], 6)[1], r: 5 });
-  const labels = box("days", ...names.map(n => el("span", "", n)));
-  p.append(el("h2", "small", total ? plural(total, "file", "files") + " checked this week" : "No files checked this week yet"), svg, labels);
+  const labels = box("days", ...names.map((n, i) => { const d = el("span"); d.append(el("b", "", num(sums[i])), n); return d; }));
+  p.append(el("h2", "", total ? plural(total, "file", "files") + " checked this week" : "Nothing checked this week yet"));
+  if (total) p.append(svg, labels);
+  else p.append(el("p", "mute", "New downloads will be counted here as they are checked."));
   return p;
 }
 function when(time) {
@@ -234,71 +246,79 @@ async function dropped(list) {
   toast.hidden = true;
   await start("dropped")();
 }
+function fileRow(f) {
+  const row = button("", () => go("file", f), "row"), kind = el("span", "kind"), what = el("span", "what");
+  kind.style.color = isBad(f) ? "var(--danger)" : "var(--check)";
+  kind.append(copy(isBad(f) ? "icon-critical" : "icon-serious"), isBad(f) ? "Dangerous" : "Not sure");
+  what.append(el("b", "", nameOf(f)), el("span", "mute", signsOf(f)[0]));
+  row.append(kind, what, el("span", "go", "What to do"));
+  return row;
+}
 function home() {
-  const waiting = files().length, bad = badFiles().length, p = document.createDocumentFragment();
-  const risk = meter(bad ? "danger" : waiting ? "check" : "safe", waiting ? plural(waiting, "file needs you", "files need you") : "No files are waiting for you");
-  if (waiting) risk.append(button("See the files", () => go("results")));
-  const drop = box("drop", ...jaws(), box("", el("strong", "", "Drop files here"), el("div", "mute", "Nothing is opened or sent anywhere.")),
-    box("group", button("Scan " + state.folders.join(" and "), start("watched"), "button main"), button("Choose files", start("files")), button("Choose a folder", start("folder"))));
-  const over = on => e => { e.preventDefault(); drop.classList.toggle("over", on); };
-  drop.addEventListener("dragover", over(true));
-  drop.addEventListener("dragleave", over(false));
-  drop.addEventListener("drop", e => { over(false)(e); dropped([...e.dataTransfer.files]); });
-  p.append(el("h1", "", waiting ? plural(waiting, "file needs you", "files need you") : "Everything looks fine"), box("two", risk, week()), drop);
-  const last = state.history.slice(-5).reverse();
-  if (last.length) {
-    const checks = box("checks", el("h2", "small", "Last checked"));
-    for (const [time, count, danger, odd, title] of last) {
-      const result = el("span", "result", danger ? plural(danger, "dangerous file", "dangerous files") : odd ? plural(odd, "file to look at", "files to look at") : "Nothing found");
-      result.style.color = danger ? "var(--danger)" : odd ? "var(--check)" : "var(--act)";
-      const name = el("span", "", title);
-      if (count > 1) name.append(el("span", "mute", " · " + num(count) + " files"));
-      checks.append(box("", name, result, el("time", "", when(time))));
-    }
-    p.append(checks);
+  const waiting = files().length, bad = badFiles().length, p = document.createDocumentFragment(), places = state.folders.join(" and ");
+  const text = el("div"), acts = box("group");
+  text.append(el("h1", "", waiting ? plural(waiting, "file needs you", "files need you") : "Nothing needs you"), el("p", "lead",
+    bad ? (bad === 1 ? "One looks dangerous. Don't open it" : num(bad) + " look dangerous. Don't open them") + " until you've seen what to do."
+      : waiting ? "It may be fine. See what stood out, and decide."
+      : state.watching ? "New files in " + places + " are checked as they arrive." : "fangscan isn't watching " + places + " right now."));
+  if (waiting) acts.append(button(waiting === 1 ? "See the file" : "See all " + num(waiting), () => go("results"), "button main"));
+  acts.append(button("Scan " + places, start("watched"), waiting ? "button" : "button main"));
+  text.append(acts);
+  p.append(box("hero", text, meter(bad ? "danger" : waiting ? "check" : "safe", bad || waiting, waiting ? "The most serious file sets the level" : "No files are waiting for you")));
+  if (waiting) p.append(box("waiting list", ...hits.slice(0, 3).map(fileRow)));
+  const mouth = box("mouth", ...jaws(), el("h2", "", "Drop files here to check them"), el("p", "mute", "Nothing is opened or sent anywhere."),
+    box("group", button("Choose files", start("files"), "link"), button("Choose a folder", start("folder"), "link")));
+  const over = on => e => { e.preventDefault(); mouth.classList.toggle("over", on); };
+  mouth.addEventListener("dragover", over(true));
+  mouth.addEventListener("dragleave", over(false));
+  mouth.addEventListener("drop", e => { over(false)(e); dropped([...e.dataTransfer.files]); });
+  p.append(mouth);
+  const last = state.history.slice(-5).reverse(), checks = box("checks", el("h2", "", "Last checked"));
+  for (const [time, count, danger, odd, title] of last) {
+    const result = el("span", "result", danger ? plural(danger, "dangerous file", "dangerous files") : odd ? plural(odd, "file to look at", "files to look at") : "Nothing found");
+    result.style.color = danger ? "var(--danger)" : odd ? "var(--check)" : "var(--mute)";
+    checks.append(box("", el("span", "", title === "dropped files" ? "Dropped files" : title), el("time", "", when(time)), result, el("time", "", count > 1 ? num(count) + " files" : "")));
   }
+  if (!last.length) checks.append(el("p", "mute", "Nothing yet. Scan " + places + " to see the first result here."));
+  p.append(box("ledger", week(), checks));
   return p;
 }
 let live = null;
 function scan() {
-  const p = document.createDocumentFragment(), bite = box("bite", ...jaws()), risk = meter("safe", "Nothing found so far"), fill = el("div", "fill"), track = box("track", fill);
+  const p = document.createDocumentFragment(), mouth = box("mouth", ...jaws()), risk = meter("safe", 0, "Nothing found so far"), fill = el("div", "fill"), track = box("track", fill);
   track.setAttribute("role", "progressbar");
   track.setAttribute("aria-label", "Scan progress");
-  const percent = el("div", "percent", "0%"), what = el("div", "mono mute"), title = el("h1"), text = box("", percent, what);
-  what.style.marginTop = "10px";
-  p.append(title, box("two", bite, risk), track, Object.assign(box("bar live", text, button("Stop", () => ask("stop")))));
-  live = { bite, risk, fill, track, percent, what, title };
+  const percent = el("div", "percent", "0%"), what = el("p", "mono mute"), title = el("h2"), text = el("div");
+  title.style.marginTop = "22px";
+  what.style.cssText = "margin-top: 14px; min-height: 3.1em; overflow-wrap: anywhere";
+  mouth.setAttribute("aria-hidden", "true");
+  text.append(percent, title, track, what, button("Stop", () => ask("stop")));
+  p.append(box("hero", text, risk), mouth);
+  live = { mouth, risk, fill, track, percent, what, title };
   return p;
 }
 function progress() {
   const r = state.running || { title: "", done: 0, total: 0, current: "", found: 0, danger: false }, part = r.total ? r.done / r.total : 0;
   // The last file is still being checked while it is named.
-  const pct = Math.min(99, Math.floor(part * 100)), close = pct * 0.4;
+  const pct = Math.min(99, Math.floor(part * 100)), close = pct * 0.85;
   live.title.textContent = r.title ? "Checking " + r.title : "Getting ready";
   live.percent.textContent = pct + "%";
   live.fill.style.width = pct + "%";
   live.track.setAttribute("aria-valuenow", pct);
   live.what.textContent = r.total ? r.current + " · " + num(r.done) + " of " + num(r.total) : "Looking for files";
-  live.bite.querySelector(".up").style.transform = `translateY(${close}px)`;
-  live.bite.querySelector(".down").style.transform = `translateY(${-close}px) scaleY(-1)`;
-  setMeter(live.risk, r.danger ? "danger" : r.found ? "check" : "safe", r.found ? plural(r.found, "warning so far", "warnings so far") : "Nothing found so far");
+  live.mouth.querySelector(".up").style.transform = `translateY(${close}px)`;
+  live.mouth.querySelector(".down").style.transform = `translateY(${-close}px) scaleY(-1)`;
+  setMeter(live.risk, r.danger ? "danger" : r.found ? "check" : "safe", r.found, r.found ? plural(r.found, "warning so far", "warnings so far") : "Nothing found so far");
 }
 function results() {
   const bad = badFiles(), odd = files().length - bad.length, p = document.createDocumentFragment();
   const title = bad.length ? plural(bad.length, "file looks", "files look") + " dangerous" : odd ? plural(odd, "file needs", "files need") + " a closer look" : "All clear";
   const text = bad.length ? "Don't open " + (bad.length === 1 ? "it" : "them") + ". See why, and what to do." : odd ? "It may be fine. See what stood out, and decide." : "Nothing needs your attention.";
-  const bar = box("bar", box("", el("h1", "", title), Object.assign(el("p", "mute", text), { style: "margin-top: 10px; font-size: 17px" })));
+  const bar = box("bar", box("", el("h1", "", title), Object.assign(el("p", "mute", text), { className: "lead" })));
   const movable = bad.filter(path => !path.startsWith(state.dropped));
   if (movable.length > 1) bar.append(button("Quarantine all " + movable.length, () => quarantine(movable), "button main"));
   const list = box("list");
-  for (const f of hits) {
-    const row = button("", () => go("file", f), "row"), kind = el("span", "kind"), what = el("span", "what");
-    kind.style.color = isBad(f) ? "var(--danger)" : "var(--check)";
-    kind.append(copy(isBad(f) ? "icon-critical" : "icon-serious"), isBad(f) ? "Dangerous" : "Not sure");
-    what.append(el("b", "", nameOf(f)), el("span", "mute", signsOf(f)[0]));
-    row.append(kind, what, el("span", "go", "See what to do"));
-    list.append(row);
-  }
+  list.append(...hits.map(fileRow));
   p.append(bar, list, Object.assign(el("p", "mute", "No scanner catches everything. Keep Microsoft Defender on, and be careful with files you didn't expect."), { style: "margin-top: 28px; font-size: 15px" }));
   return p;
 }
@@ -357,12 +377,13 @@ function quarantined() {
     })));
   }
   if (!stored.length) list.append(box("empty", el("b", "", "Nothing in quarantine"), el("div", "mute", "Dangerous files you lock away will show up here.")));
-  p.append(el("h1", "", "Quarantine"), Object.assign(el("p", "mute", "These files are locked away and can't run. You can put one back if it was a mistake."), { style: "margin-top: 10px; font-size: 17px" }), list);
+  p.append(el("h1", "", "Quarantine"), Object.assign(el("p", "mute", "These files are locked away and can't run. You can put one back if it was a mistake."), { className: "lead" }), list);
   return p;
 }
 function settings() {
   const p = document.createDocumentFragment();
-  p.append(el("h1", "", "Settings"));
+  const list = box("settings");
+  p.append(el("h1", "", "Settings"), list);
   for (const [name, title, text] of [
     ["watch", "Check new downloads", "Files in " + state.folders.join(" and ") + " are checked when they arrive."],
     ["start", "Start with Windows", "fangscan waits quietly in the taskbar."],
@@ -373,13 +394,12 @@ function settings() {
       await ask("set", name + "=" + (name === "zip-depth" ? (on ? "0" : "3") : on ? "off" : "on"));
       await refresh();
       paint();
-      [...document.querySelectorAll(".switch")].find(b => b.ariaLabel === title)?.focus();
     }, "switch");
     s.setAttribute("role", "switch");
     s.setAttribute("aria-checked", String(on));
     s.setAttribute("aria-label", title);
     s.append(el("i"));
-    p.append(box("setting", box("", el("b", "", title), el("p", "mute", text)), s));
+    list.append(box("setting", box("", el("b", "", title), el("p", "mute", text)), s));
   }
   p.append(Object.assign(el("p", "mute", "fangscan never goes online. Your files, reports and settings stay on this PC."), { style: "margin-top: 24px; font-size: 15px" }));
   return p;
@@ -387,24 +407,33 @@ function settings() {
 
 // ---------- keeping up ----------
 const SCREENS = { home, results, file, quarantine: quarantined, settings };
+// Redrawing deletes the focused button, which would strand anyone using the keyboard: hand focus to its replacement.
+function redraw(node, parts) {
+  const label = b => b.ariaLabel || b.textContent.replace(/\d+$/, ""), at = document.activeElement, held = node.contains(at);
+  const twins = () => [...node.querySelectorAll("button, summary")].filter(b => label(b) === label(at));
+  const nth = held ? twins().indexOf(at) : 0;
+  node.replaceChildren(...parts);
+  if (held) (twins()[nth] || twins()[0])?.focus();
+}
 function paint() {
   const busy = view === "home" && (state.running || state.queued);
   scanning = !!busy;
-  screen.replaceChildren(busy ? scan() : SCREENS[view]());
+  redraw(screen, [busy ? scan() : SCREENS[view]()]);
   if (busy) progress();
   tabs();
 }
 function tabs() {
   const at = ["results", "file"].includes(view) ? "home" : view;
-  document.getElementById("tabs").replaceChildren(...[["home", "Dashboard"], ["quarantine", "Quarantine"], ["settings", "Settings"]].map(([id, text]) => {
+  const found = files().length, bar = document.getElementById("tabs"), drawn = at + found;
+  if (bar.dataset.drawn !== drawn) redraw(bar, [["home", "Overview"], ["quarantine", "Quarantine"], ["settings", "Settings"]].map(([id, text]) => {
     const b = button("", () => id === "quarantine" ? load() : go(id), "tab");
     b.append(el("span", "", text));
-    if (id === "home" && files().length) b.append(el("span", "mono", String(files().length)));
+    if (id === "home" && found) b.append(el("span", "mono", String(found)));
     if (id === at) b.setAttribute("aria-current", "page");
     return b;
   }));
-  document.getElementById("watch-title").textContent = state.watching ? "Watching for new files" : "Not watching";
-  document.getElementById("watch-text").textContent = state.watching ? state.folders.join(" and ") : "New files won't be checked";
+  bar.dataset.drawn = drawn;
+  document.getElementById("watch-text").textContent = state.watching ? "Watching " + state.folders.join(" and ") : "Not watching";
   document.getElementById("pause").textContent = state.watching ? "Pause" : "Start watching";
 }
 function go(to, f) { view = to; open = f || open; paint(); scrollTo(0, 0); }
@@ -425,7 +454,7 @@ async function tick() {
     if (!document.hidden || !state) await refresh();
     if (gone) location.reload();
   } catch {
-    if (!gone) { gone = true; screen.replaceChildren(el("h1", "", "fangscan isn't running"), Object.assign(el("p", "mute", "Start it again from its folder or the Start menu, then close this window."), { style: "margin-top: 10px" })); }
+    if (!gone) { gone = true; screen.replaceChildren(el("h1", "", "fangscan isn't running"), Object.assign(el("p", "mute", "Start Fangscan.exe again, then close this window."), { style: "margin-top: 10px" })); }
     return;
   }
   setTimeout(tick, scanning ? 250 : 1500);

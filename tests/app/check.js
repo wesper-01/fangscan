@@ -20,6 +20,10 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  check('it can be put back',(await ask('quarantined')).some(q=>q.path.endsWith('new.exe')));
  fs.mkdirSync(W+'big');const js=fs.readFileSync(H+'attacks/memory-bomb.js.sample');for(let i=0;i<40;i++)fs.writeFileSync(W+`big/${i}.js`,js);
  check('a new folder is scanned',await until(async()=>{const s=await ask('state');return s.running&&s.running.total>=30}));const t=Date.now();await ask('stop');check('stop works at once',await idle()&&Date.now()-t<3000);
+ await ask('set','auto-quarantine=off');for(let i=0;i<6;i++)await ask('scan','watched');await until(async()=>(await ask('state')).running);await ask('stop');const u=Date.now();check('stop also clears the scans in line',await idle()&&Date.now()-u<3000);
+ const scans=async()=>(await ask('state')).history.length;await wait(5000);await idle();const n=await scans();fs.mkdirSync(W+'slow');for(let i=0;i<30;i++){fs.writeFileSync(W+`slow/${i}.js`,js);await wait(300)}
+ const got=async()=>(await ask('hits')).hits.filter(h=>h.path.includes('\\slow\\')).length;await until(async()=>await got()===30);await idle();const m=await scans()-n;
+ check('files that trickle in are all checked ('+await got()+' of 30)',await got()===30);check('in a few scans, not one each ('+m+')',m<=5);
  for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
  await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
 })();
