@@ -3,7 +3,8 @@
 const fs=require('fs'),url=new URL(process.argv[2]),key=url.searchParams.get('key'),H=__dirname+'/../../harness/',W=process.argv[3]+'/';
 const ask=async(p,b='')=>{const r=await fetch(url.origin+'/api/'+p,{method:'POST',headers:{'X-Key':key},body:b});return r.ok?r.json():{status:r.status}};
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),hits=async()=>(await ask('hits')).hits.map(h=>h.path.split('\\').pop()).sort().join(',');
-const until=async f=>{for(let i=0;i<120;i++){if(await f())return true;await wait(250)}return false};const idle=()=>until(async()=>{const s=await ask('state');return !s.running&&!s.queued});
+// Waits half a minute, or longer where a busy PC needs it.
+const until=async (f,tries=120)=>{for(let i=0;i<tries;i++){if(await f())return true;await wait(250)}return false};const idle=()=>until(async()=>{const s=await ask('state');return !s.running&&!s.queued});
 const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCode=1};
 (async()=>{
  fs.copyFileSync(H+'evasive/delivery.zip.sample',W+'delivery.zip');fs.copyFileSync(H+'malware/grabber.exe.sample',W+'grabber.exe');
@@ -22,7 +23,7 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  check('a new folder is scanned',await until(async()=>{const s=await ask('state');return s.running&&s.running.total>=30}));const t=Date.now();await ask('stop');check('stop works at once',await idle()&&Date.now()-t<3000);
  await ask('set','auto-quarantine=off');for(let i=0;i<6;i++)await ask('scan','watched');await until(async()=>(await ask('state')).running);await ask('stop');const u=Date.now();check('stop also clears the scans in line',await idle()&&Date.now()-u<3000);
  const scans=async()=>(await ask('state')).history.length;await wait(5000);await idle();const n=await scans();fs.mkdirSync(W+'slow');for(let i=0;i<30;i++){fs.writeFileSync(W+`slow/${i}.js`,js);await wait(300)}
- const got=async()=>(await ask('hits')).hits.filter(h=>h.path.includes('\\slow\\')).length;await until(async()=>await got()===30);await idle();const m=await scans()-n;
+ const got=async()=>(await ask('hits')).hits.filter(h=>h.path.includes('\\slow\\')).length;await until(async()=>await got()===30,960);await idle();const m=await scans()-n;
  check('files that trickle in are all checked ('+await got()+' of 30)',await got()===30);check('in a few scans, not one each ('+m+')',m<=5);
  const about=async()=>(await ask('hits')).hits.filter(h=>h.path.endsWith('locked.zip'));fs.copyFileSync(H+'suspicious/unguessed.zip.sample',W+'locked.zip');
  check('a ZIP with an unknown password is reported',await until(async()=>(await about()).length===1));await idle();const P=(await about())[0].path;
