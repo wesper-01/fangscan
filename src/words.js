@@ -45,7 +45,7 @@ const SIGNS = [
   [["T1027", "T1140", "T1497.003"], "Hides what it really does"],
 ];
 // Findings without a technique that are clear enough to show as they are.
-const CLEAR = /^(on your list|contacts an address|blocked by|more ZIPs|tries to unpack|the only file in|locked to keep|mentions tools)|\(your rule\)$/;
+const CLEAR = /^(on your list|contacts an address|blocked by|more archives|tries to unpack|the only file in|locked to keep|mentions tools|can't be unpacked)|\(your rule\)$/;
 function signsOf(f) {
   const has = ids => f.techniques.some(t => ids.some(id => t === id || t.startsWith(id + ".")));
   const signs = isEvasive(f) ? ["Acts harmless when it thinks it's being checked"] : [];
@@ -57,20 +57,22 @@ function signsOf(f) {
     if (why.startsWith("right-to-left")) signs.push("Uses a trick that shows its name backwards, to hide what kind of file it is");
   }
   // Already said in other words: it plays dead, or nobody can look inside.
-  const told = isEvasive(f) || has(["T1027.013"]) || f.reasons.some(r => r[1].startsWith("more ZIPs"));
+  const told = isEvasive(f) || has(["T1027.013"]) || f.reasons.some(r => r[1].startsWith("more archives"));
   for (const [ids, sign] of SIGNS) if (has(ids) && !(told && ids[0] === "T1027")) signs.push(sign);
   if (!signs.length) signs.push(...f.reasons.filter(r => r[0] > 0).map(r => sentence(kindOf(r[1]))));
   return signs.slice(0, 4);
 }
 const KINDS = {
   "Program": "exe dll scr com pif cpl msi", "Script, a small program in a text file": "js mjs cjs jse vbs vbe wsf hta ps1 psm1 bat cmd",
-  "ZIP archive": "zip", "Web page": "html htm svg", "Shortcut": "lnk",
+  "Archive": "zip rar 7z", "Web page": "html htm svg", "Shortcut": "lnk",
 };
 function kindOfFile(f) {
   const ext = nameOf(f).split(".").pop().toLowerCase();
   const kind = Object.keys(KINDS).find(k => KINDS[k].split(" ").includes(ext));
   return kind ? kind + " (." + ext + ")" : "." + ext + " file";
 }
+// What people call the archive a file is in.
+const archiveOf = f => ({ rar: "RAR", "7z": "7z file" })[f.path.split(".").pop().toLowerCase()] || "ZIP";
 const last = path => path.split(/[\\/]/).pop();
 const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 
@@ -79,7 +81,7 @@ const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 function psQuote(s) { return "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"; }
 function commandsFor(f) {
   const lines = [
-    ...(f.inside ? ["# This is about the whole ZIP: don't unpack it to check the file inside"] : []),
+    ...(f.inside ? ["# This is about the whole " + archiveOf(f) + ": don't unpack it to check the file inside"] : []),
     "$f = " + psQuote(f.path),
     "Get-FileHash -LiteralPath $f -Algorithm SHA256        # look the hash up on VirusTotal or MalwareBazaar",
     "Get-Content -LiteralPath $f -Stream Zone.Identifier   # download address, if it came from the internet",
@@ -144,7 +146,7 @@ function quarantineCommand(f) {
 
 function ifNotOpened(f) {
   const bad = verdictOf(f) === "malware" || isEvasive(f), steps = [];
-  steps.push([f.inside ? "Don't unpack the ZIP." : "Don't open it."]);
+  steps.push([f.inside ? "Don't unpack the " + archiveOf(f) + "." : "Don't open it."]);
   steps.push(["Could it be a false alarm? Ask yourself if you expected this file, if you know who made it, and if what fangscan found fits its job. "
     + "The commands at the end of Technical details show where it came from and who signed it."]);
   if (bad) steps.push([inApp ? "Not sure it's safe? Press Quarantine. It can't run there, and you can put it back later." : "Not sure it's safe? Quarantine it in the fangscan app, where you can put it back later. Without the app, use these commands:",

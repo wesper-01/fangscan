@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 pub struct Entry {
-    /// Cleaned up for display: no control characters, `\` between folders, not longer than 300 letters.
+    /// Cleaned up for display.
     pub name: String,
     pub locked: bool,
     /// The size it claims to unpack to.
@@ -16,8 +16,37 @@ pub struct Entry {
     /// What the 12th byte of a classic lock must come out as.
     check: u8,
     crc: u32,
-    packed: u64,
+    pub packed: u64,
     header: u64,
+}
+
+/// Why an archive, or a file in it, could not be read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fault {
+    /// It needs a password, or a different one.
+    Locked,
+    Broken,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Zip,
+    SevenZip,
+    Rar,
+}
+
+/// What an archive really is: Windows and WinRAR go by the contents too, whatever the name says.
+pub fn kind(file: &mut File) -> Kind {
+    match piece(file, 0, 7).as_deref() {
+        Some([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, ..]) => Kind::SevenZip,
+        Some(b"Rar!\x1a\x07\x00" | b"Rar!\x1a\x07\x01") => Kind::Rar,
+        _ => Kind::Zip,
+    }
+}
+
+/// A name for display: no control characters, `\` between folders, not longer than 300 letters.
+pub fn clean(name: &str) -> String {
+    name.chars().take(300).map(|c| if c.is_control() { '?' } else if c == '/' { '\\' } else { c }).collect()
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -35,7 +64,7 @@ fn u64_at(d: &[u8], at: usize) -> Option<u64> {
 }
 
 /// At most `size` bytes from position `at`.
-fn piece(file: &mut File, at: u64, size: u64) -> Option<Vec<u8>> {
+pub fn piece(file: &mut File, at: u64, size: u64) -> Option<Vec<u8>> {
     file.seek(SeekFrom::Start(at)).ok()?;
     let mut data = Vec::new();
     file.take(size).read_to_end(&mut data).ok()?;
@@ -92,7 +121,7 @@ fn entry(list: &[u8], at: usize) -> Option<(Entry, usize)> {
         }
         extra = &extra[4 + body.len()..];
     }
-    let name = name.chars().take(300).map(|c| if c.is_control() { '?' } else if c == '/' { '\\' } else { c }).collect();
+    let name = clean(&name);
     let flags = u16_at(list, at + 8)?;
     let crc = u32_at(list, at + 16)? as u32;
     // The check comes from the time instead if the checksum was written after the data.
@@ -171,6 +200,36 @@ mod tests {
         z.extend(list.to_le_bytes());
         z.extend([0; 2]);
         z
+    }
+
+    #[test]
+    fn damaged_7z_and_rar_do_no_harm() {
+        let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("harness").join("clean");
+        let path = std::env::temp_dir().join(format!("fangscan-damaged-{}", std::process::id()));
+        for name in ["photos.7z.sample", "docs.rar.sample"] {
+            let good = std::fs::read(samples.join(name)).unwrap();
+            let open = |data: &[u8]| {
+                std::fs::write(&path, data).unwrap();
+                let mut file = File::open(&path).unwrap();
+                if name.contains("7z") {
+                    let list = crate::sevenzip::read(&mut file, None)?;
+                    (0..list.folders.len()).try_for_each(|i| list.unpack(&mut file, i, None, 1 << 20).map(drop))?;
+                    Ok(list.items.len())
+                } else {
+                    crate::rar::read(&mut file, None).map(|a| a.items.len())
+                }
+            };
+            assert_eq!(open(&good), Ok(2), "{name}");
+            for i in 0..good.len() {
+                let mut bad = good.clone();
+                for value in [0, 0x7f, 0xff] {
+                    bad[i] = value;
+                    let _ = open(&bad);
+                }
+                let _ = open(&good[..i]);
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

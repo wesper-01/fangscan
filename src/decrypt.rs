@@ -1,4 +1,4 @@
-//! Opens what is encrypted: the two ciphers ZIP files use, AES with a key that lies beside the data, and programs and
+//! Opens what is encrypted: the ciphers of ZIP, 7z and RAR files, AES with a key that lies beside the data, and programs and
 //! words hidden in other programs with a repeated key. Windows does the AES and hashing.
 
 use std::ffi::c_void;
@@ -77,6 +77,60 @@ pub fn zip_aes(password: &[u8], strength: u8, data: &[u8]) -> Option<Vec<u8>> {
     let blocks: Vec<u8> = (1..=body.len().div_ceil(16) as u128).flat_map(u128::to_le_bytes).collect();
     let stream = aes(AES_ECB, &secret[..size], &mut [], &blocks, true, 0)?;
     Some(body.iter().zip(stream).map(|(b, s)| b ^ s).collect())
+}
+
+// ---------- 7z and RAR ----------
+
+/// The AES in 7z files. `settings` holds how the key is made. There is no check: a wrong password gives nonsense.
+pub fn seven_zip(password: &str, settings: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    thread_local! {
+        /// Making a key is slow on purpose, and all parts of a file usually share one.
+        static LAST: std::cell::RefCell<Option<(String, Vec<u8>, [u8; 32])>> = const { std::cell::RefCell::new(None) };
+    }
+    let (&first, rest) = settings.split_first()?;
+    let second = rest.first().copied().unwrap_or(0);
+    let (salt, start) = (usize::from(first >> 7) + usize::from(second >> 4), usize::from(first >> 6 & 1) + usize::from(second & 15));
+    let (salt, start) = if first & 0xC0 == 0 { (&[][..], &[][..]) } else { (rest.get(1..1 + salt)?, rest.get(1 + salt..1 + salt + start)?) };
+    let recipe = [&[first & 0x3f], salt].concat();
+    let known = LAST.with_borrow(|l| l.as_ref().filter(|l| l.0 == password && l.1 == recipe).map(|l| l.2));
+    let key = if let Some(key) = known { key } else {
+        let mut round = salt.to_vec();
+        round.extend(password.encode_utf16().flat_map(u16::to_le_bytes));
+        let key = if first & 0x3f == 0x3f {
+            round.resize(32, 0);
+            round.try_into().ok()?
+        } else {
+            let rounds = 1u64 << (first & 0x3f).min(63);
+            if rounds.checked_mul(round.len() as u64 + 8)? > 256 << 20 {
+                return None; // would take too long
+            }
+            let mut all = Vec::with_capacity(rounds as usize * (round.len() + 8));
+            for i in 0..rounds {
+                all.extend(&round);
+                all.extend(i.to_le_bytes());
+            }
+            sha256(&all)?
+        };
+        LAST.set(Some((password.into(), recipe, key)));
+        key
+    };
+    let mut from = [0; 16];
+    from[..start.len()].copy_from_slice(start);
+    aes_blocks(&key, &from, &data[..data.len() / 16 * 16])
+}
+
+/// AES (CBC) over whole blocks, without any padding to check.
+pub fn aes_blocks(key: &[u8; 32], start: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    aes(AES_CBC, key, &mut start.to_vec(), data, false, 0)
+}
+
+pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], rounds: u64) -> Option<[u8; 32]> {
+    let mut key = [0; 32];
+    // SAFETY: every pointer comes with its length.
+    let status = unsafe {
+        BCryptDeriveKeyPBKDF2(HMAC_SHA256, password.as_ptr(), password.len() as u32, salt.as_ptr(), salt.len() as u32, rounds, key.as_mut_ptr(), 32, 0)
+    };
+    (status == 0).then_some(key)
 }
 
 // ---------- AES ----------
@@ -190,6 +244,7 @@ pub fn hidden_words(data: &[u8], words: &[&str], step: usize) -> Vec<Option<(usi
 
 const SHA256: *const c_void = 0x41 as *const c_void;
 const HMAC_SHA1: *const c_void = 0xa1 as *const c_void;
+const HMAC_SHA256: *const c_void = 0xb1 as *const c_void;
 const AES_CBC: *const c_void = 0x1a1 as *const c_void;
 const AES_ECB: *const c_void = 0x1b1 as *const c_void;
 

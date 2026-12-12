@@ -7,6 +7,8 @@ mod decrypt;
 mod json;
 mod local;
 mod program;
+mod rar;
+mod sevenzip;
 mod unhide;
 
 use std::env;
@@ -402,6 +404,7 @@ fn main() {
     for root in &roots {
         walk(root, &mut files);
     }
+    clean_up();
     BIG_SCAN.store(files.len() > THOROUGH, Relaxed);
     let sandbox = sandbox().is_some();
     if !sandbox {
@@ -421,7 +424,7 @@ fn main() {
                         println!("@{}/{} {}", next.load(Relaxed).min(files.len()), files.len(), json_str(&path.file_name().unwrap_or_default().to_string_lossy()));
                     }
                     let mut hits: Vec<Finding> = scan_file(path, sandbox, &bytes).into_iter().collect();
-                    if is_zip(&path.to_string_lossy()) {
+                    if is_archive(&path.to_string_lossy()) {
                         hits.extend(scan_zip(path, sandbox, &bytes));
                     }
                     hits.retain(|f| f.score >= SUSPICIOUS);
@@ -531,6 +534,19 @@ fn dashboard(roots: &[PathBuf], files: usize, bytes: u64, elapsed: Duration, fou
     template().replacen("__FANGSCAN_DATA__", &data, 1)
 }
 
+/// A scan that was stopped leaves its temporary copies behind, which can be malware: remove those of earlier runs.
+fn clean_up() {
+    let old = |e: &fs::DirEntry| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() > 3600));
+    for entry in fs::read_dir(env::temp_dir()).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("fangscan-zip-") && old(&entry) {
+            let _ = fs::remove_dir_all(entry.path());
+        } else if name.starts_with("fangscan-js-") && old(&entry) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Every regular file under `root`; symlinks and junctions are skipped so loops can't trap the walk.
 fn walk(root: &Path, out: &mut Vec<PathBuf>) {
     let mut stack = vec![root.to_path_buf()];
@@ -551,12 +567,16 @@ const ZIP_DEPTH: usize = 3;
 /// What may be unpacked from one ZIP: per file, and in total with the ZIPs in it. Bigger files get name checks only.
 const MAX_ENTRY: usize = 64 << 20;
 const MAX_UNPACKED: u64 = 512 << 20;
+/// 7z files are unpacked in one go, in memory.
+const MAX_FOLDER: u64 = 256 << 20;
+const UNPACK_TIME: Duration = Duration::from_secs(60);
 
-fn is_zip(name: &str) -> bool {
-    name.to_ascii_lowercase().ends_with(".zip")
+fn is_archive(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [".zip", ".rar", ".7z"].iter().any(|e| name.ends_with(e))
 }
 
-/// Everything suspicious inside a ZIP.
+/// Everything suspicious inside an archive.
 fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let dir = env::temp_dir().join(format!("fangscan-zip-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed)));
@@ -628,84 +648,290 @@ impl Unzip<'_> {
         None
     }
 
-    fn scan(&mut self, zip: &Path, name: &str, prefix: &str, depth: usize) {
-        let Ok(mut file) = fs::File::open(zip) else { return };
-        let mut entries = archive::entries(&mut file).unwrap_or_default();
-        entries.retain(|e| !e.name.ends_with('\\'));
-        let alone = entries.len() == 1;
+    /// `name` is what the archive at `path` is called.
+    fn scan(&mut self, path: &Path, name: &str, prefix: &str, depth: usize) {
+        let Ok(mut file) = fs::File::open(path) else { return };
         add_passwords(&mut self.passwords, name);
-        for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".txt")).take(20) {
-            add_passwords(&mut self.passwords, &entry.name);
-            let note = archive::read(&mut file, entry, HEADER as usize).unwrap_or_default();
-            add_passwords(&mut self.passwords, &decode(&note));
+        let mut all = Contents { prefix, depth, ..Contents::default() };
+        match archive::kind(&mut file) {
+            archive::Kind::Zip => self.zip(&mut file, &mut all),
+            archive::Kind::SevenZip => self.seven_zip(&mut file, &mut all),
+            archive::Kind::Rar => self.rar(&mut file, &mut all),
         }
-        let mut locked = Vec::new();
+        for (mut f, script) in all.hits {
+            if all.files == 1 && script {
+                f.add(2, "the only file in its archive, a common mail trick", "");
+            }
+            self.found.extend(Some(f).filter(|f| f.score >= SUSPICIOUS));
+        }
+        for (reason, mut names) in [("locked with a password, with a program or script inside", all.locked), ("can't be unpacked to check, with a program or script inside", all.unread)] {
+            let technique = if reason.starts_with("locked") { "T1027.013" } else { "" };
+            if !names.is_empty() {
+                let mut f = Finding { inside: prefix.trim_end_matches(" > ").to_string(), ..Finding::default() };
+                f.add(3, reason, technique);
+                names.truncate(8);
+                f.evidence = names;
+                self.found.push(f);
+            }
+        }
+        // Last, so that every note in this archive has been read for passwords.
+        for (copy, name) in all.archives {
+            self.scan(&copy, name.rsplit('\\').next().unwrap_or(""), &format!("{prefix}{name} > "), depth + 1);
+            let _ = fs::remove_file(&copy);
+        }
+    }
+
+    fn zip(&mut self, file: &mut fs::File, all: &mut Contents) {
+        let mut entries = archive::entries(file).unwrap_or_default();
+        entries.retain(|e| !e.name.ends_with('\\'));
+        for entry in entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".txt")).take(20) {
+            let note = archive::read(file, entry, HEADER as usize).unwrap_or_default();
+            self.note(&entry.name, &note);
+        }
         for entry in &entries {
-            // Windows drops dots and spaces at the end of a name when it unpacks.
-            let name = entry.name.rsplit('\\').next().unwrap_or("").trim_end_matches(['.', ' ']);
-            let ext = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
-            let runs = [PROGRAM_EXTS, RUNNABLE_EXTS, SCRIPT_EXTS].iter().any(|e| e.contains(&ext.as_str()));
-            let lure = LURE_EXTS.contains(&ext.as_str());
-            // Any other name can still hold a program, for a script next to it to start.
-            let known = runs || lure || is_zip(name);
+            let is = What::of(&entry.name);
+            all.files += 1;
+            all.inflated(&entry.name, entry.size, entry.packed);
             // Documents and pictures only get their start checked, unless it is a program's or there are hashes to compare.
-            let start = if !known || lure && local::lists().bad.is_empty() { archive::read(&mut file, entry, HEADER as usize) } else { None };
+            let start = if !is.known() || is.lure && local::lists().bad.is_empty() { archive::read(file, entry, HEADER as usize) } else { None };
             let program = start.as_ref().is_some_and(|d| is_program(d));
-            if !known && !program {
+            if !is.known() && !program {
                 continue;
             }
             let data = if self.budget == 0 {
                 None
             } else if entry.locked {
-                self.unlock(&mut file, entry)
+                self.unlock(file, entry)
             } else if program || start.is_none() && entry.size <= MAX_ENTRY as u64 {
-                archive::read(&mut file, entry, MAX_ENTRY)
+                archive::read(file, entry, MAX_ENTRY)
             } else {
                 start
             };
-            // Nobody but fangscan's user could have told it this password; the others were lying in plain sight.
-            let guessed = entry.locked && data.is_some() && env::var("FANGSCAN_PASSWORD").ok().as_ref() != self.passwords.first();
-            if entry.locked && data.is_none() && runs && !matches!(ext.as_str(), "html" | "htm" | "svg") {
-                locked.push(format!("inside: {}", entry.name));
+            if entry.locked && data.is_none() {
+                all.lock(&entry.name);
             }
+            let guessed = entry.locked && data.is_some() && self.guessed();
             let data = data.unwrap_or_default();
             self.budget = self.budget.saturating_sub(data.len() as u64);
+            self.one(all, &entry.name, &data, guessed);
+        }
+    }
 
-            self.files += 1;
-            let copy = self.dir.join(self.files.to_string());
-            let mut hit = scan_as(&copy, Some(&data), name, self.sandbox, self.bytes);
-            if let Some(f) = &mut hit {
-                f.inside = format!("{prefix}{}", entry.name);
-                if guessed && f.score > 0 {
-                    f.add(2, "locked to keep scanners out, with a password that is easy to find", "T1027");
-                }
-                if alone && (SCRIPT_EXTS.contains(&ext.as_str()) || ext == "lnk") {
-                    f.add(2, "the only file in its ZIP, a common mail trick", "");
-                }
-                if entry.name.split('\\').any(|part| part == "..") {
-                    f.add(3, "tries to unpack outside its folder", "");
-                }
+    fn seven_zip(&mut self, file: &mut fs::File, all: &mut Contents) {
+        let mut guessed = false;
+        let mut list = sevenzip::read(file, None);
+        if matches!(list, Err(archive::Fault::Locked)) {
+            list = self.try_passwords(|p| sevenzip::read(file, Some(p)).ok()).ok_or(archive::Fault::Locked);
+            guessed = list.is_ok() && self.guessed();
+        }
+        let list = match list {
+            Ok(list) => list,
+            Err(archive::Fault::Locked) => return all.locked.push(HIDDEN_NAMES.into()),
+            Err(archive::Fault::Broken) => return,
+        };
+        all.files = list.items.len();
+        // Unpacking needs all of it in memory at once, so big ones take turns.
+        static BIG: Mutex<()> = Mutex::new(());
+        for (i, folder) in list.folders.iter().enumerate() {
+            let items: Vec<_> = list.items.iter().filter(|item| item.place.is_some_and(|p| p.0 == i)).collect();
+            items.iter().for_each(|item| all.inflated(&item.name, item.size, list.packed(i)));
+            let max = self.budget.min(MAX_FOLDER);
+            let _turn = (folder.size > 32 << 20).then(|| BIG.lock().unwrap());
+            let mut data = if folder.size > max { Err(archive::Fault::Broken) } else { list.unpack(file, i, None, max) };
+            if matches!(data, Err(archive::Fault::Locked)) {
+                data = self.try_passwords(|p| list.unpack(file, i, Some(p), max).ok()).ok_or(archive::Fault::Locked);
+                guessed |= data.is_ok() && self.guessed();
             }
-            self.found.extend(hit.filter(|f| f.score >= SUSPICIOUS));
-            if is_zip(name) && depth < self.max_depth && fs::write(&copy, &data).is_ok() {
-                self.scan(&copy, name, &format!("{prefix}{} > ", entry.name), depth + 1);
-            }
-            let _ = fs::remove_file(&copy);
-            // Not opening it must not mean not mentioning it. With a low limit set by the user, this would be normal.
-            if is_zip(name) && depth >= self.max_depth && depth >= ZIP_DEPTH && !self.too_deep {
-                self.too_deep = true;
-                let mut f = Finding { inside: format!("{prefix}{}", entry.name), ..Finding::default() };
-                f.add(3, "more ZIPs inside each other than fangscan opens", "T1027");
-                self.found.push(f);
+            let data = match data {
+                Ok(data) => data,
+                Err(fault) => {
+                    for item in items {
+                        if fault == archive::Fault::Locked { all.lock(&item.name) } else if folder.size <= MAX_FOLDER { all.miss(&item.name) }
+                        self.one(all, &item.name, &[], false); // its name may tell enough
+                    }
+                    continue;
+                }
+            };
+            self.budget = self.budget.saturating_sub(data.len() as u64);
+            let part = |item: &sevenzip::Item| item.place.and_then(|(_, at)| data.get(at as usize..(at + item.size) as usize)).unwrap_or_default();
+            items.iter().filter(|i| i.name.to_ascii_lowercase().ends_with(".txt")).take(20).for_each(|i| self.note(&i.name, part(i)));
+            for item in items {
+                self.one(all, &item.name, part(item), guessed);
             }
         }
-        if !locked.is_empty() {
-            let mut f = Finding { inside: prefix.trim_end_matches(" > ").to_string(), ..Finding::default() };
-            f.add(3, "locked with a password, with a program or script inside", "T1027.013");
-            locked.truncate(8);
-            f.evidence = locked;
+    }
+
+    fn rar(&mut self, file: &mut fs::File, all: &mut Contents) {
+        let mut password = None;
+        let mut list = rar::read(file, None);
+        if matches!(list, Err(archive::Fault::Locked)) {
+            list = self.try_passwords(|p| rar::read(file, Some(p)).ok()).ok_or(archive::Fault::Locked);
+            password = list.is_ok().then(|| self.passwords[0].clone());
+        }
+        let list = match list {
+            Ok(list) => list,
+            Err(archive::Fault::Locked) => return all.locked.push(HIDDEN_NAMES.into()),
+            Err(archive::Fault::Broken) => return,
+        };
+        all.files = list.items.len();
+        list.items.iter().filter(|i| i.size < u64::MAX).for_each(|i| all.inflated(&i.name, i.size, i.packed));
+        if let Some(item) = list.items.iter().find(|i| i.locked).filter(|_| password.is_none()) {
+            password = self.try_passwords(|p| rar::fits(item, p).then_some(())).map(|_| self.passwords[0].clone());
+        }
+        let guessed = password.is_some() && self.guessed();
+        let mut room = self.budget;
+        let mut pick: Vec<bool> = list.items.iter().map(|item| {
+            let fits = item.size <= room.min(MAX_ENTRY as u64) && (!item.locked || password.is_some());
+            room -= if fits { item.size } else { 0 };
+            fits
+        }).collect();
+        // In a solid archive every file needs the ones before it, so one that stays locked blocks the rest.
+        if list.solid && list.items.iter().any(|i| i.locked) && password.is_none() {
+            pick.fill(false);
+        }
+        self.budget = room;
+        let mut seen = vec![false; pick.len()];
+        if pick.contains(&true) {
+            let copy = self.dir.join("rar");
+            list.unpack(file, &pick, password.as_deref(), &copy, UNPACK_TIME, &mut |i, data| {
+                seen[i] = true;
+                let name = &list.items[i].name;
+                if name.to_ascii_lowercase().ends_with(".txt") {
+                    self.note(name, data);
+                }
+                self.one(all, name, data, guessed && list.items[i].locked);
+            });
+        }
+        for (i, item) in list.items.iter().enumerate().filter(|(i, _)| !seen[*i]) {
+            if item.locked {
+                all.lock(&item.name);
+            } else if pick[i] && !list.partial {
+                all.miss(&item.name);
+            }
+            self.one(all, &item.name, &[], false);
+        }
+    }
+
+    /// Text next to a locked file often says what the password is.
+    fn note(&mut self, name: &str, text: &[u8]) {
+        add_passwords(&mut self.passwords, name);
+        add_passwords(&mut self.passwords, &decode(&text[..text.len().min(HEADER as usize)]));
+    }
+
+    /// The first password that `open` accepts, which then comes first. These checks are slow on purpose, so fewer are tried.
+    fn try_passwords<T>(&mut self, mut open: impl FnMut(&str) -> Option<T>) -> Option<T> {
+        for i in 0..self.passwords.len() {
+            self.tries = self.tries.checked_sub(20)?;
+            if let Some(opened) = open(&self.passwords[i]) {
+                self.passwords.swap(0, i);
+                return Some(opened);
+            }
+        }
+        None
+    }
+
+    /// Whether the password that just worked was lying in plain sight, and not given by the user.
+    fn guessed(&self) -> bool {
+        env::var("FANGSCAN_PASSWORD").ok().as_ref() != self.passwords.first()
+    }
+
+    /// Checks one file of an archive.
+    fn one(&mut self, all: &mut Contents, full_name: &str, data: &[u8], guessed: bool) {
+        let is = What::of(full_name);
+        if !is.known() && !is_program(data) {
+            return;
+        }
+        self.files += 1;
+        let copy = self.dir.join(self.files.to_string());
+        if let Some(mut f) = scan_as(&copy, Some(data), &is.name, self.sandbox, self.bytes).filter(|f| f.score > 0) {
+            f.inside = format!("{}{full_name}", all.prefix);
+            if guessed {
+                f.add(2, "locked to keep scanners out, with a password that is easy to find", "T1027");
+            }
+            if full_name.split('\\').any(|part| part == "..") {
+                f.add(3, "tries to unpack outside its folder", "");
+            }
+            all.hits.push((f, is.script));
+        }
+        if is.archive && all.depth < self.max_depth && fs::write(&copy, data).is_ok() {
+            return all.archives.push((copy, full_name.to_string()));
+        }
+        let _ = fs::remove_file(&copy);
+        // Not opening it must not mean not mentioning it. With a low limit set by the user, this would be normal.
+        if is.archive && all.depth >= self.max_depth && all.depth >= ZIP_DEPTH && !self.too_deep {
+            self.too_deep = true;
+            let mut f = Finding { inside: format!("{}{full_name}", all.prefix), ..Finding::default() };
+            f.add(3, "more archives inside each other than fangscan opens", "T1027");
             self.found.push(f);
         }
+    }
+}
+
+const HIDDEN_NAMES: &str = "even the names of the files inside are locked";
+
+/// What has come out of one archive.
+#[derive(Default)]
+struct Contents<'a> {
+    /// Where it is: "outer.zip > ".
+    prefix: &'a str,
+    depth: usize,
+    files: usize,
+    /// And whether it is a script, which rarely travels alone for a good reason.
+    hits: Vec<(Finding, bool)>,
+    locked: Vec<String>,
+    unread: Vec<String>,
+    /// Archives in it, to open next: (copy, name).
+    archives: Vec<(PathBuf, String)>,
+}
+
+impl Contents<'_> {
+    fn lock(&mut self, name: &str) {
+        self.locked.extend(What::of(name).runs.then(|| format!("inside: {name}")));
+    }
+
+    /// A program too big to unpack. Real ones hardly shrink; one that nearly vanishes is empty space around something small.
+    fn inflated(&mut self, name: &str, size: u64, packed: u64) {
+        if What::of(name).runs && size > MAX_ENTRY as u64 && size / 50 > packed {
+            let mut f = Finding { inside: format!("{}{name}", self.prefix), ..Finding::default() };
+            f.add(3, "blown up with empty space to dodge scanners", "T1027.001");
+            self.hits.push((f, false));
+        }
+    }
+
+    fn miss(&mut self, name: &str) {
+        self.unread.extend(What::of(name).runs.then(|| format!("inside: {name}")));
+    }
+}
+
+/// What a file in an archive is, going by its name.
+struct What {
+    name: String,
+    /// Starts something on a double-click. Web pages do too, but are sent around for good reasons.
+    runs: bool,
+    script: bool,
+    lure: bool,
+    archive: bool,
+    code: bool,
+}
+
+impl What {
+    fn of(full_name: &str) -> What {
+        // Windows drops dots and spaces at the end of a name when it unpacks.
+        let name = full_name.rsplit('\\').next().unwrap_or("").trim_end_matches(['.', ' ']);
+        let ext = name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
+        let code = [PROGRAM_EXTS, RUNNABLE_EXTS, SCRIPT_EXTS].iter().any(|e| e.contains(&ext.as_str()));
+        What {
+            name: name.to_string(),
+            runs: code && !matches!(ext.as_str(), "html" | "htm" | "svg"),
+            script: SCRIPT_EXTS.contains(&ext.as_str()) || ext == "lnk",
+            lure: LURE_EXTS.contains(&ext.as_str()),
+            archive: is_archive(name),
+            code,
+        }
+    }
+
+    fn known(&self) -> bool {
+        self.code || self.lure || self.archive
     }
 }
 

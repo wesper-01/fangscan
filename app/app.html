@@ -338,7 +338,7 @@ function file() {
   head.append(kind, el("h1", "", nameOf(f)), Object.assign(el("p", "mute", kindOfFile(f) + (f.inside ? ", inside " + last(f.path) : "") + ", in " + (fresh(f) ? "the files you dropped" : last(folderOf(f.path)))), { style: "margin-top: 8px" }));
   const acts = box("group"), done = async (path, text) => { const r = await ask(path, f.path); await refresh(); go(hits.length ? "results" : "home"); say(r.ok ? text : "That didn't work: " + r.text); };
   if (fresh(f)) acts.append(button("Done", () => done("dismiss", "Remember that the original file is still where you dropped it from"), "button main"));
-  else acts.append(button(f.inside ? "Quarantine the ZIP" : "Quarantine", () => quarantine([f.path]), "button main"), button("I trust this file", () => done("allow", last(f.path) + " won't be reported again, unless it changes")));
+  else acts.append(button(f.inside ? "Quarantine the " + archiveOf(f) : "Quarantine", () => quarantine([f.path]), "button main"), button("I trust this file", () => done("allow", last(f.path) + " won't be reported again, unless it changes")));
   const steps = el("ol", "steps"), pick = box("pick");
   const answer = opened => {
     [...pick.children].forEach((b, i) => b.setAttribute("aria-pressed", String(!!i === opened)));
@@ -352,7 +352,7 @@ function file() {
   answer(false);
   const left = el("section"), right = el("section"), signs = el("ul", "signs");
   signs.append(...signsOf(f).map(s => el("li", "", s)));
-  left.append(el("h2", "", f.inside ? "Did you open it from the ZIP?" : "Did you open it?"), pick, steps);
+  left.append(el("h2", "", f.inside ? "Did you open it from the " + archiveOf(f) + "?" : "Did you open it?"), pick, steps);
   right.append(el("h2", "", isBad(f) ? "Why fangscan stopped it" : "What stood out"), signs);
   if (isLocked(f)) right.append(unlock(f));
   if (isEvasive(f)) {
@@ -416,7 +416,7 @@ function settings() {
     ["watch", "Check new downloads", "Files in " + state.folders.join(" and ") + " are checked when they arrive."],
     ["start", "Start with Windows", "fangscan waits quietly in the taskbar."],
     ["auto-quarantine", "Lock away dangerous files for me", "New ones go straight to quarantine. You can always put them back."],
-    ["zip-depth", "Look inside ZIP files", "Also ZIPs inside other ZIPs, up to three deep."],
+    ["zip-depth", "Look inside ZIP, RAR and 7z files", "Also ones inside each other, up to three deep."],
   ]) {
     const on = state.settings[name], s = button("", async () => {
       await ask("set", name + "=" + (name === "zip-depth" ? (on ? "0" : "3") : on ? "off" : "on"));

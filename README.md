@@ -63,11 +63,13 @@ Programs aren't run either. fangscan knows one by its contents, so an `.exe` ren
 - What a program keeps encrypted is opened where possible: words hidden with a one-byte key, whole programs hidden with a repeating key of up to 32 bytes, and base64, gzip or AES data whose key is in the program as well. Whatever comes out is checked the same way.
 - If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
 
-ZIP files are opened too, including ZIPs inside ZIPs, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
+ZIP, RAR and 7z files are opened too, including ones inside each other, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
 
-For a password-protected ZIP, fangscan tries passwords that malware often uses, and words from the ZIP's name and from text files in it. If none fits and there is a program or script inside, the ZIP is flagged as suspicious. If you know the password, enter it on the file's page in the app; it is used for that one check and not saved. On the command line, put it in the `FANGSCAN_PASSWORD` environment variable.
+For a password-protected archive, fangscan tries passwords that malware often uses, and words from its name and from text files in it. If none fits and there is a program or script inside, or even the names of the files are locked, the archive is flagged as suspicious. If you know the password, enter it on the file's page in the app; it is used for that one check and not saved. On the command line, put it in the `FANGSCAN_PASSWORD` environment variable.
 
-Most files in a ZIP are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
+7z files are unpacked by fangscan itself, in memory. For RAR files it reads the list and undoes the lock itself, then has Windows' own `tar.exe` unpack a cleaned copy from your temporary folder.
+
+Most files in an archive are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
 
 In JavaScript, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it. A small script that names such tools and can't be run is marked as suspicious, since nobody saw what it does.
 
@@ -81,7 +83,7 @@ A script with a signature Windows trusts, such as the ones that come with Window
 ## Limits
 
 - It uses rules, not a virus signature database: it can flag safe installer scripts and unsigned tools and it can miss malware.
-- It opens `.zip` files only, not `.rar`, `.7z` or `.iso`, and not password-protected Office or PDF files. Files over 64 MB inside a ZIP, and anything past the first 512 MB, only get name checks.
+- It opens `.zip`, `.rar` and `.7z` files, not `.iso` or the parts of a split archive, not locked RAR files from before 2013 (RAR 4), not 7z files packed with the rare PPMd or bzip2 methods, and not password-protected Office or PDF files. Files over 64 MB inside a ZIP or RAR, anything past the first 512 MB, and 7z files that unpack to more than 256 MB in one go only get name checks. Unpacking RAR 5 files needs Windows 11, or a Windows 10 whose `tar.exe` can.
 - Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run. Ones that are packed, or encrypted with a key that isn't in the file, hide most of what they do, and malware signed with a stolen certificate passes.
 
 ## Command line
