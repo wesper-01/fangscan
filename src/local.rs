@@ -122,7 +122,14 @@ fn hash(path: &Path) -> io::Result<Hash> {
     crate::decrypt::sha256(&read(path)?).ok_or_else(|| io::Error::other("can't hash it"))
 }
 
-fn hex(hash: &Hash) -> String {
+/// Whether the user let this code run, after the shield had stopped it. Read anew each time, as the app may just have
+/// added it.
+pub fn stop_allowed(code: &[u8]) -> bool {
+    let list = folder().and_then(|f| fs::read_to_string(f.join("stop-allow.txt")).ok()).unwrap_or_default();
+    !list.is_empty() && crate::decrypt::sha256(code).is_some_and(|h| crate::program::read_hashes(&list).contains(&h))
+}
+
+pub fn hex(hash: &Hash) -> String {
     hash.iter().map(|b| format!("{b:02x}")).collect()
 }
 

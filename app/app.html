@@ -121,7 +121,7 @@ pre { margin: 6px 0 0; padding: 14px 16px; border-radius: 3px; background: var(-
 .switch { flex: 0 0 56px; height: 44px; padding: 0; border: 0; background: transparent; }
 .switch i { display: block; width: 52px; height: 28px; padding: 3px; border: 1px solid var(--mute); border-radius: 14px; transition: background .15s; }
 .switch i::after { content: ""; display: block; width: 20px; height: 20px; border-radius: 10px; background: var(--mute); transition: transform .15s; }
-.switch[aria-checked=true] i { background: var(--text); border-color: var(--text); } .switch[aria-checked=true] i::after { background: var(--ground); transform: translateX(24px); }
+.switch[aria-checked=mixed] i::after { transform: translateX(12px); } .switch[aria-checked=true] i { background: var(--text); border-color: var(--text); } .switch[aria-checked=true] i::after { background: var(--ground); transform: translateX(24px); }
 
 #toast { position: sticky; bottom: 24px; margin: 32px auto 0; width: fit-content; max-width: 100%; padding: 8px 10px 8px 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; border-radius: 3px; background: var(--text); color: var(--ground); font-weight: 500; overflow-wrap: anywhere; }
 #toast button { min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: var(--ground); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
@@ -393,6 +393,45 @@ function unlock(f) {
   });
   return form;
 }
+// Windows asks for permission, so this takes as long as the user needs.
+let asking = false;
+function shieldSwitch() {
+  const title = "Stop dangerous PowerShell code", on = state.shield !== "off";
+  const text = asking ? "Windows is asking for your permission…"
+    : state.shield === "old" ? "An older version is at work. Click to update it: Windows will ask for your permission."
+    : on ? "Looks at PowerShell code while it runs. PowerShell windows that were already open aren't covered."
+    : "Looks at PowerShell code while it runs, even code that was hidden in other code. Windows will ask for your permission.";
+  const s = button("", async () => {
+    if (asking) return;
+    asking = true;
+    paint();
+    const off = state.shield === "on", r = await ask("shield", off ? "off" : "on").catch(() => ({ ok: false, text: "fangscan didn't answer" }));
+    asking = false;
+    await refresh();
+    paint();
+    say(r.ok ? (off ? "PowerShell is no longer watched" : "PowerShell code is now checked while it runs") : sentence(r.text));
+  }, "switch");
+  s.setAttribute("role", "switch");
+  s.setAttribute("aria-checked", state.shield === "old" ? "mixed" : String(on));
+  s.setAttribute("aria-label", title);
+  s.setAttribute("aria-busy", String(asking));
+  s.append(el("i"));
+  return box("setting", box("", el("b", "", title), el("p", "mute", text)), s);
+}
+function stoppedCode() {
+  const list = box("list");
+  for (const [time, fingerprint, why, allowed] of state.stopped) {
+    const reasons = [...new Set(why.split("; "))].map(sentence).join(", ");
+    const what = box("what", el("b", "", "PowerShell code, " + when(time)), el("div", "mute", reasons));
+    list.append(box("row", what, allowed ? el("span", "mute", "May run now") : button("Let it run", async () => {
+      const r = await ask("let-run", fingerprint);
+      await refresh();
+      paint();
+      say(r.ok ? "It may run now, as long as it doesn't change" : "That didn't work: " + r.text);
+    })));
+  }
+  return list;
+}
 let stored = [];
 function quarantined() {
   const p = document.createDocumentFragment(), list = box("list");
@@ -429,7 +468,9 @@ function settings() {
     s.append(el("i"));
     list.append(box("setting", box("", el("b", "", title), el("p", "mute", text)), s));
   }
+  list.append(shieldSwitch());
   p.append(Object.assign(el("p", "mute", "fangscan never goes online. Your files, reports and settings stay on this PC."), { style: "margin-top: 24px; font-size: 15px" }));
+  if (state.stopped.length) p.append(Object.assign(el("h2", "", "Stopped PowerShell code"), { style: "margin-top: 56px" }), Object.assign(el("p", "mute", "fangscan keeps the reasons, never the code. Only let something run if you know where it came from."), { style: "margin-top: 8px" }), stoppedCode());
   return p;
 }
 
@@ -474,7 +515,7 @@ async function refresh() {
   if (was && !busy && view === "home") return go(hits.length ? "results" : "home");
   if (scanning && busy) return progress();
   // Redraw only when something on the page changed, so nothing moves under the mouse.
-  const shown = s => s && JSON.stringify([s.history, s.version, s.watching, s.settings, !!(s.running || s.queued)]);
+  const shown = s => s && JSON.stringify([s.history, s.version, s.watching, s.settings, s.shield, s.stopped, !!(s.running || s.queued)]);
   if (shown(before) !== shown(state) && view !== "file" && view !== "quarantine") paint(); else tabs();
 }
 async function tick() {

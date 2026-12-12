@@ -15,6 +15,7 @@ mod ppmd;
 mod program;
 mod rar;
 mod sevenzip;
+mod shield;
 mod unhide;
 mod unrar;
 
@@ -408,6 +409,9 @@ fn main() {
     if all.first().is_some_and(|a| a == "--about") {
         println!(r#"{{"malware":{MALWARE},"evasive":{},"techniques":{{{}}}}}"#, json_str(EVASIVE), techniques_json());
         return;
+    }
+    if all.first().is_some_and(|a| a == "--shield") {
+        return shield::serve(); // started by the add-on that Windows loads into PowerShell
     }
     if let Some(command) = all.first().and_then(|a| a.to_str()).filter(|a| ["--quarantine", "--allow", "--restore", "--list-quarantine"].contains(a)) {
         std::process::exit(if manage(command, &all[1..]) { 0 } else { 2 });
@@ -1173,6 +1177,7 @@ fn is_infected(e: &std::io::Error) -> bool {
     matches!(e.raw_os_error(), Some(225 | 226))
 }
 
+const DISGUISED: &str = "[decoded] disguises what it does";
 const KNOWN: &str = "on your list of known malware";
 const BLOCKED: &str = "blocked by your antivirus as malware";
 
@@ -1335,7 +1340,7 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                 }
             }
             if hid {
-                add(&mut f, 2, "[decoded] disguises what it does".into(), "T1027");
+                add(&mut f, 2, DISGUISED.into(), "T1027");
             }
         }
 

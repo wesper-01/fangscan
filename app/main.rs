@@ -6,6 +6,7 @@
 #[path = "../src/json.rs"]
 mod json;
 mod server;
+mod shield;
 mod win;
 
 use json::json_str;
@@ -84,6 +85,10 @@ struct State {
     decided: HashMap<String, Instant>,
     /// Whether Windows starts the app. Asking takes a while, so the answer is kept.
     starts: bool,
+    /// The same for the PowerShell shield.
+    shield: shield::Shield,
+    /// How much of stopped.txt the user has been told about.
+    told: usize,
 }
 
 struct App {
@@ -99,6 +104,12 @@ struct App {
 static APP: OnceLock<App> = OnceLock::new();
 
 fn main() {
+    let arguments: Vec<String> = std::env::args().collect();
+    if let [_, what, to, scanner] = arguments.as_slice() {
+        if what == "--shield" {
+            std::process::exit(shield::change(to == "on", Path::new(scanner))); // with administrator rights, see shield.rs
+        }
+    }
     if !win::only_copy() {
         return;
     }
@@ -144,9 +155,12 @@ fn start() -> Result<(), String> {
     }
     thread::spawn(move || app.collect(seen));
     thread::spawn(move || {
-        let starts = app.start_with_windows(None);
-        app.state().starts = starts;
+        let (starts, shield) = (app.start_with_windows(None), shield::state(&app.scanner));
+        let mut s = app.state();
+        (s.starts, s.shield) = (starts, shield);
     });
+    app.state().told = app.stopped().len();
+    thread::spawn(move || win::watch(&app.data, |path, _| if path.ends_with("stopped.txt") { app.tell() }));
     if app.is_on("scan-on-start") {
         app.queue(app.watched.clone(), "Downloads and Desktop", true);
     }
@@ -206,6 +220,37 @@ impl App {
             Some(false) => format!("delete {RUN_KEY} /v fangscan /f"),
         };
         Command::new("reg").raw_arg(line).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success())
+    }
+
+    // ---------- the PowerShell shield ----------
+
+    /// What it stopped, oldest first: "time|fingerprint|why". Written by src/shield.rs.
+    fn stopped(&self) -> Vec<String> {
+        let text = fs::read(self.data.join("stopped.txt")).unwrap_or_default();
+        String::from_utf8_lossy(&text).lines().filter(|l| l.splitn(3, '|').count() == 3).map(String::from).collect()
+    }
+
+    /// Shows a message if it has stopped something new.
+    fn tell(&self) {
+        let all = self.stopped();
+        let mut s = self.state();
+        let new = all.len() > s.told;
+        s.told = all.len();
+        if let Some(why) = all.last().filter(|_| new).and_then(|l| l.splitn(3, '|').nth(2)) {
+            let first = why.split("; ").next().unwrap_or("");
+            s.message = Some(("Stopped dangerous PowerShell code".into(), format!("Why: {first}. If you know it's fine, you can let it run in fangscan, under Settings.")));
+            drop(s);
+            win::refresh();
+        }
+    }
+
+    /// Lets code run that was stopped, from now on. Only what is on the list.
+    fn let_run(&self, fingerprint: &str) -> Result<String, String> {
+        if !self.stopped().iter().any(|l| l.split('|').nth(1) == Some(fingerprint)) {
+            return Err("it is not on the list".into());
+        }
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(self.data.join("stop-allow.txt")).map_err(|e| e.to_string())?;
+        write!(file, "{fingerprint}\r\n").map(|_| String::new()).map_err(|e| e.to_string())
     }
 
     // ---------- new files ----------
@@ -487,6 +532,13 @@ impl App {
                 self.queue_with(vec![PathBuf::from(path)], &name_of(path), false, password);
                 done(ok())
             }
+            "/api/shield" => {
+                let result = shield::ask(body == "on", &self.scanner).map(|_| String::new());
+                let now = shield::state(&self.scanner);
+                self.state().shield = now;
+                done(result)
+            }
+            "/api/let-run" => done(self.let_run(&body)),
             "/api/undo" => done(self.restore(&body, false)),
             "/api/restore" => done(self.restore(&body, true)),
             "/api/set" => {
@@ -526,7 +578,14 @@ impl App {
     fn state_json(&self) -> String {
         let (text, watching) = (self.settings(), self.watching());
         let folders: Vec<String> = self.watched.iter().map(|p| json_str(&name_of(&p.to_string_lossy()))).collect();
+        let allowed = fs::read_to_string(self.data.join("stop-allow.txt")).unwrap_or_default();
+        let stopped: Vec<String> = self.stopped().iter().rev().take(20).filter_map(|l| {
+            let mut parts = l.splitn(3, '|');
+            let (time, fingerprint, why) = (parts.next()?.parse::<u64>().ok()?, parts.next()?, parts.next()?);
+            Some(format!("[{time},{},{},{}]", json_str(fingerprint), json_str(why), allowed.contains(fingerprint)))
+        }).collect();
         let s = self.state();
+        let shield = match s.shield { shield::Shield::Off => "off", shield::Shield::On => "on", shield::Shield::Old => "old" };
         let running = s.running.as_ref().map_or("null".into(), |p| {
             let current = if p.current.is_empty() { "\"\"" } else { &p.current };
             format!(r#"{{"title":{},"done":{},"total":{},"current":{current},"found":{},"danger":{}}}"#, json_str(&p.title), p.done, p.total, p.found, p.worst >= MALWARE)
@@ -540,8 +599,8 @@ impl App {
             (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{}]", json_str(p.next().unwrap_or(""))))
         }).collect();
         format!(
-            r#"{{"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
-            folders.join(","), s.queued, s.version, history.join(","), json_str(&self.data.join("dropped").to_string_lossy()), s.starts,
+            r#"{{"shield":"{shield}","stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
+            stopped.join(","), folders.join(","), s.queued, s.version, history.join(","), json_str(&self.data.join("dropped").to_string_lossy()), s.starts,
             setting(&text, "auto-quarantine") == "on", setting(&text, "zip-depth") != "0",
         )
     }

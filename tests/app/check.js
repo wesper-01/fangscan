@@ -39,6 +39,9 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  check('a locked document is reported',await until(async()=>(await doc('Salary.docm')).length===1));await wait(3000);await idle();
  const D=(await doc('Salary.docm'))[0].path;check('a locked PDF that arrives by itself is not',(await doc('Statement.pdf')).length===0);
  await ask('unlock',D+'|4455');await wait(300);await idle();check('with the password its macros are found',(await doc('Salary.docm')).some(h=>h.score>=5));
+ const D2=process.env.LOCALAPPDATA+'/fangscan/',mark='ab'.repeat(32);fs.appendFileSync(D2+'stopped.txt','1797000000|'+mark+'|PowerShell web download; disguises what it does\r\nnonsense\r\n');
+ const S=async()=>(await ask('state')).stopped;check('stopped PowerShell code is listed',await until(async()=>(await S()).length===1)&&(await S())[0][3]===false&&(await S())[0][2].startsWith('PowerShell web'));
+ check('only what is listed can be let through',!(await ask('let-run','cd'.repeat(32))).ok);await ask('let-run',mark);check('then it may run',(await S())[0][3]===true&&fs.readFileSync(D2+'stop-allow.txt','utf8').includes(mark));
  for(const bad of ['nonsense','set'])check('refuses '+bad,(await ask(bad,'x=y')).status===404);
  await ask('pause');fs.copyFileSync(H+'malware/wiper.bat.sample',W+'paused.bat');await wait(4500);await idle();check('paused: nothing is checked',!(await hits()).includes('paused.bat'));
 })();

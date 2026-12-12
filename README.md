@@ -75,13 +75,25 @@ All of this is done by fangscan itself, in memory. Only for RAR files in the old
 
 Most files in an archive are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
 
+### The PowerShell shield
+
+Scripts in a browser, a document or a shortcut often start PowerShell with code that never touches the disk, so no scan can find it. **Stop dangerous PowerShell code** in Settings deals with that. It is off at first.
+
+When it's on, Windows shows every piece of PowerShell code to fangscan right before it runs, also code that other code has just unpacked, and programs that PowerShell loads from memory. Clearly dangerous code is stopped: downloads that were disguised, attempts to switch off antivirus checks, deleting backups, stealing passwords. Anything doubtful runs, since a good script that stops is worse than a warning. Downloading something and running it in the open, as many installers ask you to, is allowed.
+
+- Windows asks for permission once to turn it on and once to turn it off, as its two files go to `C:\Program Files\fangscan shield`, where only administrators can change them.
+- fangscan writes down when and why something was stopped, never the code. Under Settings you can let it run from then on.
+- If anything goes wrong, PowerShell simply carries on. Code is never held up longer than 0.7 seconds at a time.
+- It works next to Microsoft Defender, and also while the fangscan app is closed.
+- It covers the 64-bit Windows PowerShell, not batch files, VBScript, Node.js or other programs. Attackers know ways to switch off this part of Windows, so it's one more layer, not a wall. PowerShell 7 should work but wasn't tested, and a PC with Smart App Control on will probably refuse it, as fangscan isn't signed.
+
 In JavaScript, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it. A small script that names such tools and can't be run is marked as suspicious, since nobody saw what it does.
 
 A script with a signature Windows trusts, such as the ones that come with Windows and Office, is cleared, unless its name is a disguise or it is on one of your lists. Changing one letter breaks the signature. Inside a ZIP, signatures on scripts aren't checked.
 
 ## Uninstall
 
-1. In **Settings**, turn off **Start with Windows**. Then right-click the icon and click **Quit**.
+1. In **Settings**, turn off **Stop dangerous PowerShell code** if it's on, and **Start with Windows**. Then right-click the icon and click **Quit**.
 2. Delete the `Fangscan` folder and `%LOCALAPPDATA%\fangscan`, which holds the reports and the log.
 
 ## Limits
@@ -114,6 +126,7 @@ cargo test --release   # scanner, sandbox and app tests
 | `src/` | Rust scanner, its HTML report, and the wording both share (`words.js`) |
 | `jsbox/` | JVM sandbox (`JsBox.java`) and the Rhino JavaScript engine |
 | `app/` | The app: taskbar icon, folder watcher, local server and window (Rust and `app.html`) |
+| `shield/` | The add-on that Windows loads into PowerShell; `tests/shield/run.ps1` tries to break it |
 | `harness/`, `tests/harness.rs` | Detection harness: labelled samples and the scorecard runner |
 | `testkit/` | Measures fangscan on real malware in a sealed Windows Sandbox: see `testkit/README.md` |
 

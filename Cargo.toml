@@ -9,6 +9,12 @@ edition = "2024"
 name = "fangscan"
 path = "src/main.rs"
 
+# The add-on that Windows loads into PowerShell when the shield is on: shield/lib.rs.
+[lib]
+name = "fangscan_shield"
+path = "shield/lib.rs"
+crate-type = ["cdylib"]
+
 # The taskbar app and its window. package.ps1 ships it as Fangscan.exe.
 [[bin]]
 name = "fangscan-app"
@@ -18,3 +24,7 @@ path = "app/main.rs"
 [[test]]
 name = "harness"
 harness = false
+
+# Names of functions are of no use to the people who run it, and triple the size of the add-on.
+[profile.release]
+strip = true

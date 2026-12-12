@@ -33,6 +33,7 @@ Invoke-Step "jlink" {
 }
 Copy-Item "$root\jsbox\rhino.jar", "$root\jsbox\typescript.js" "$app\app\"
 Copy-Item "$target\release\fangscan.exe" "$app\scanner\"
+Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" # only used when the user turns the shield on
 Copy-Item "$target\release\fangscan-app.exe" "$app\Fangscan.exe"
 Copy-Item "$root\README.md", "$root\THIRD-PARTY-NOTICES.txt" $app
 Remove-Item -Recurse -Force "$dist\stage"
