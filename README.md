@@ -125,6 +125,8 @@ The folder a sample sits in is the verdict it must get:
 
 The attack samples try to break out of the sandbox, flood its log, forge log lines, hang it, exhaust its memory, break its hooks, unmask it as a fake Windows, hide code in comments, and avoid being sandboxed at all. They all carry the same harmless payload behind a VM check, so seeing through one proves that attack failed. The harness also fails if a sample manages to write a file outside the sandbox.
 
+Only `harness/clean/` is in the repository. The fake malware is harmless, but GitHub and antivirus tools may object to it, so it is kept on the developer's PC. Without it the harness says it was skipped.
+
 To add a sample:
 
 - Name it `<real name>.sample`, for example `invoice.pdf.js.sample`, so nothing in the repo runs on a double-click. Write `{RLO}` where the name needs the right-to-left override character.

@@ -19,6 +19,11 @@ const ESCAPED: &str = r"C:\Users\Public\fangscan-escaped.txt";
 
 fn main() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness");
+    // The fake malware is not in the repository, so a fresh copy has nothing to score.
+    if !corpus.join("malware").exists() {
+        println!("\nSKIPPED: the detection samples are not in this copy, so detection was NOT tested.");
+        return;
+    }
     let work = env::temp_dir().join(format!("fangscan-harness-{}", std::process::id()));
     let mut expected: BTreeMap<String, &str> = BTreeMap::new();
     for &label in LABELS {

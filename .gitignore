@@ -9,3 +9,8 @@
 /testkit/samples/
 # A build to compare against, not source
 /testkit/baseline/
+# Fake malware for the tests: harmless, but GitHub and antivirus tools may object to it
+/harness/attacks/
+/harness/evasive/
+/harness/malware/
+/harness/suspicious/
