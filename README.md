@@ -36,7 +36,7 @@ fangscan never goes online, so it doesn't update these by itself. Files in quara
 
 | Verdict | What to do |
 |---|---|
-| Likely malware | Don't open it. Click **Details** in the report for steps that fit that file, whether or not you already opened it. |
+| Likely malware | Don't open it. The report has steps that fit that file, whether or not you already opened it. |
 | Suspicious | Check where it came from and whether you expected it before opening it. |
 | Evasive | It acts differently when it thinks it's being analysed. Treat it as malware. |
 
