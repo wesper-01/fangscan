@@ -94,6 +94,24 @@ pub fn run(tray: &'static dyn Tray) {
     }
 }
 
+/// Ends the copy that is running, if any, and waits until it is gone.
+pub fn close_other() {
+    // SAFETY: a window that is gone has no process; the handle is checked and closed once.
+    unsafe {
+        let window = FindWindowW(wide(CLASS).as_ptr(), null());
+        let mut id = 0;
+        if window.is_null() || GetWindowThreadProcessId(window, &mut id) == 0 {
+            return;
+        }
+        let process = OpenProcess(0x10_0000, 0, id); // only to wait for it
+        PostMessageW(window, 0x10, 0, 0);
+        if !process.is_null() {
+            WaitForSingleObject(process, 10_000);
+            CloseHandle(process);
+        }
+    }
+}
+
 pub fn quit() {
     // SAFETY: as in refresh().
     unsafe { PostMessageW(WINDOW.load(Relaxed) as Handle, 0x10, 0, 0) };
@@ -310,9 +328,61 @@ pub fn watch(folder: &Path, changed: impl Fn(PathBuf, bool)) {
 pub fn secret() -> String {
     let mut bytes = [0u8; 24];
     // SAFETY: pointer and length describe `bytes`.
-    let status = unsafe { BCryptGenRandom(null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, 2) };
-    assert_eq!(status, 0, "Windows gave no random numbers");
+    let ok = unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) };
+    assert_ne!(ok, 0, "Windows gave no random numbers");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Puts a program into the Start menu.
+pub fn make_shortcut(at: &Path, program: &Path, about: &str) -> Result<(), String> {
+    if let Some(menu) = at.parent() {
+        std::fs::create_dir_all(menu).map_err(|e| e.to_string())?;
+    }
+    let [at, program, home, about] = [at, program, program.parent().unwrap_or(program), Path::new(about)].map(|p| wide(&p.to_string_lossy()));
+    // SAFETY: the numbers are the places of the functions in IShellLinkW and IPersistFile, which Windows never changes.
+    // All texts end with a zero, and every object is released once.
+    let saved = unsafe {
+        OleInitialize(null_mut());
+        let (mut link, mut file): (Object, Object) = (null_mut(), null_mut());
+        let mut status = CoCreateInstance(&Guid(0x21401, 0, 0, COM), null_mut(), 1, &Guid(0x214F9, 0, 0, COM), &mut link);
+        if status >= 0 {
+            let set = |place: usize, text: &[u16]| {
+                let f: unsafe extern "system" fn(Object, *const u16) -> i32 = std::mem::transmute(*(*link).add(place));
+                f(link, text.as_ptr())
+            };
+            let query: unsafe extern "system" fn(Object, *const Guid, *mut Object) -> i32 = std::mem::transmute(*(*link));
+            status = set(20, &program).min(set(9, &home)).min(set(7, &about)).min(query(link, &Guid(0x10B, 0, 0, COM), &mut file));
+            if status >= 0 {
+                let save: unsafe extern "system" fn(Object, *const u16, i32) -> i32 = std::mem::transmute(*(*file).add(6));
+                status = save(file, at.as_ptr(), 1);
+                release(file);
+            }
+            release(link);
+        }
+        OleUninitialize();
+        status >= 0
+    };
+    if saved { Ok(()) } else { Err("the shortcut in the Start menu couldn't be made".into()) }
+}
+
+/// SAFETY: `object` must be a live COM object that isn't used afterwards.
+unsafe fn release(object: Object) {
+    unsafe {
+        let f: unsafe extern "system" fn(Object) -> u32 = std::mem::transmute(*(*object).add(2));
+        f(object);
+    }
+}
+
+/// From here on Windows only loads its own libraries, not ones that lie next to this program. Anything can lie in Downloads.
+pub fn only_windows_dlls() {
+    // SAFETY: takes a number.
+    unsafe { SetDefaultDllDirectories(0x800) };
+}
+
+/// Asks yes or no. `yes` is what Enter chooses.
+pub fn sure(question: &str, yes: bool) -> bool {
+    // SAFETY: both texts end with a zero.
+    unsafe { MessageBoxW(null_mut(), wide(question).as_ptr(), wide("fangscan").as_ptr(), 0x4 | 0x20 | 0x1_0000 | if yes { 0 } else { 0x100 }) == 6 }
 }
 
 /// A plain message window, for problems at the start.
@@ -322,6 +392,11 @@ pub fn say(text: &str) {
 }
 
 // ---------- declarations ----------
+
+/// A COM object: it starts with the address of its list of functions.
+type Object = *mut *const *const c_void;
+/// How the ids of Windows' oldest objects end.
+const COM: [u8; 8] = [0xC0, 0, 0, 0, 0, 0, 0, 0x46];
 
 #[repr(C)]
 struct Guid(u32, u16, u16, [u8; 8]);
@@ -428,6 +503,7 @@ unsafe extern "system" {
     fn PostMessageW(window: Handle, message: u32, w: usize, l: isize) -> i32;
     fn PostQuitMessage(code: i32);
     fn FindWindowW(class: *const u16, title: *const u16) -> Handle;
+    fn GetWindowThreadProcessId(window: Handle, process: *mut u32) -> u32;
     fn ShowWindow(window: Handle, how: i32) -> i32;
     fn SetForegroundWindow(window: Handle) -> i32;
     fn GetForegroundWindow() -> Handle;
@@ -458,12 +534,14 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn OleInitialize(reserved: *mut c_void) -> i32;
     fn OleUninitialize();
+    fn CoCreateInstance(class: *const Guid, outer: Handle, place: u32, wanted: *const Guid, object: *mut Object) -> i32;
     fn CoTaskMemFree(memory: *mut c_void);
 }
 
-#[link(name = "bcrypt")]
+// Rust's own library needs this one too, so it adds none that could be planted next to the installer.
+#[link(name = "bcryptprimitives")]
 unsafe extern "system" {
-    fn BCryptGenRandom(algorithm: Handle, buffer: *mut u8, size: u32, flags: u32) -> i32;
+    fn ProcessPrng(buffer: *mut u8, size: usize) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -471,6 +549,9 @@ unsafe extern "system" {
     fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> Handle;
     fn GetLastError() -> u32;
     fn CreateFileW(name: *const u16, access: u32, share: u32, security: *const c_void, how: u32, flags: u32, template: Handle) -> Handle;
+    fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
+    fn WaitForSingleObject(handle: Handle, time: u32) -> u32;
+    fn SetDefaultDllDirectories(flags: u32) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
     fn ReadDirectoryChangesW(folder: Handle, buffer: *mut c_void, size: u32, deep: i32, filter: u32, written: *mut u32, overlapped: *mut c_void, done: *mut c_void) -> i32;
 }

@@ -9,8 +9,10 @@ fn main() {
     if !ok {
         println!("cargo:warning=javac failed or not installed: JS files will get static checks only");
     }
-    // The GNU toolchain has no import library for wintrust, but its linker can use the DLL itself.
+    // The GNU toolchain has no import library for these, but its linker can use the DLLs themselves.
     let windows = std::env::var("SystemRoot").unwrap();
-    std::fs::copy(format!("{windows}/System32/wintrust.dll"), format!("{out}/wintrust.dll")).unwrap();
+    for dll in ["wintrust.dll", "bcryptprimitives.dll"] {
+        std::fs::copy(format!("{windows}/System32/{dll}"), format!("{out}/{dll}")).unwrap();
+    }
     println!("cargo:rustc-link-search=native={out}");
 }

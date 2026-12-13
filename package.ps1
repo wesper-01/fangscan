@@ -1,4 +1,4 @@
-# Builds dist\Fangscan (the app, the scanner and a small Java for the sandbox) and dist\Fangscan-<version>.zip.
+# Builds dist\Fangscan (the app, the scanner and a small Java for the sandbox), the installer and ZIP made of it, and dist\site.
 # Needs: Rust (cargo) and JDK 17 (javac, jar, jlink) on PATH. The bundled Java is built from that JDK, and the
 # sandbox's second wall (the security manager) needs it: later JDKs refuse it and Java 24 removed it.
 $ErrorActionPreference = 'Stop'
@@ -43,6 +43,8 @@ Add-Type -Namespace Fangscan -Name Resources -MemberDefinition @'
 [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr BeginUpdateResource(string file, bool delete);
 [DllImport("kernel32", SetLastError = true)] public static extern bool UpdateResource(IntPtr update, IntPtr type, IntPtr name, ushort language, byte[] data, uint size);
 [DllImport("kernel32", SetLastError = true)] public static extern bool EndUpdateResource(IntPtr update, bool discard);
+// As in app\shield.rs.
+public static ulong Sum(byte[] bytes) { ulong h = 0xcbf29ce484222325; foreach (byte b in bytes) h = (h ^ b) * 0x100000001b3; return h; }
 '@
 $ico = [IO.File]::ReadAllBytes("$root\app\icon.ico")
 $count = [BitConverter]::ToUInt16($ico, 4)
@@ -58,7 +60,31 @@ for ($i = 0; $i -lt $count; $i++) {
     $list += $ico[$at..($at + 11)] + [BitConverter]::GetBytes([uint16] ($i + 1))
 }
 $ok = $ok -and [Fangscan.Resources]::UpdateResource($update, [IntPtr] 14, [IntPtr] 1, 0, $list, $list.Length)
+# Tells Windows that this program knows today's buttons and sharp screens, and never needs administrator rights to start.
+[byte[]] $manifest = [IO.File]::ReadAllBytes("$root\app\manifest.xml")
+$ok = $ok -and [Fangscan.Resources]::UpdateResource($update, [IntPtr] 24, [IntPtr] 1, 0, $manifest, $manifest.Length)
 if (-not ([Fangscan.Resources]::EndUpdateResource($update, $false) -and $ok)) { throw "could not set the icon of Fangscan.exe" }
+
+# The installer: the app itself with everything packed behind it, see app\setup.rs.
+$setup = "$dist\Fangscan-Setup-$version.exe"
+Invoke-Step "tar" { & "$env:SystemRoot\System32\tar.exe" -czf "$dist\packed" -C $app . }
+$packed = [IO.File]::ReadAllBytes("$dist\packed")
+[byte[]] $end = [BitConverter]::GetBytes([Fangscan.Resources]::Sum($packed)) + [BitConverter]::GetBytes([uint64] $packed.Length) + [Text.Encoding]::ASCII.GetBytes('FANGSCAN-PACKED1')
+Copy-Item "$app\Fangscan.exe" $setup
+$file = [IO.File]::Open($setup, 'Append')
+$file.Write($packed, 0, $packed.Length)
+$file.Write($end, 0, $end.Length)
+$file.Close()
+Remove-Item "$dist\packed"
+"Built $setup ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB)"
 
 Compress-Archive -Path $app -DestinationPath "$dist\Fangscan-$version.zip"
 "Built $dist\Fangscan-$version.zip ($([math]::Round((Get-Item "$dist\Fangscan-$version.zip").Length / 1MB, 1)) MB)"
+
+# The website, ready to upload: the page with this version's numbers, next to the installer.
+New-Item -ItemType Directory "$dist\site" | Out-Null
+Copy-Item "$root\site\*.png", "$root\THIRD-PARTY-NOTICES.txt", $setup "$dist\site\"
+$page = [IO.File]::ReadAllText("$root\site\index.html").Replace('{{VERSION}}', $version)
+$page = $page.Replace('{{SIZE}}', [string] [math]::Round((Get-Item $setup).Length / 1MB)).Replace('{{SHA256}}', (Get-FileHash $setup -Algorithm SHA256).Hash)
+[IO.File]::WriteAllText("$dist\site\index.html", $page)
+"Built $dist\site"

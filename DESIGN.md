@@ -18,3 +18,10 @@ The main screen has one job: is there something I need to deal with? If yes, tho
 | Corners of 3 px | Precise edges; nothing is a pill except the on/off switches |
 | Hairlines instead of cards | Lists are read top to bottom; a box per row would shout |
 | Motion | The needle swings to a new result, the week's line draws once, the mouth follows the scan. Nothing loops |
+
+## The website
+
+The same look, for people who download mods and tools and don't know fangscan yet. One job: say what it does, what it misses, and hand over the installer.
+**Dial:** ENERGY 2 / RHYTHM 2 / MOTION 1. Nothing moves, so nothing distracts from the pictures of the real app.
+
+Every sentence must be true today. No numbers about detection until it has been measured on real malware, no quotes nobody said.

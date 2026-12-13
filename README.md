@@ -6,11 +6,13 @@ It's a second opinion, not an antivirus: keep Microsoft Defender on.
 
 ## Install
 
-1. Unzip `Fangscan-<version>.zip` somewhere permanent, such as Documents.
-2. Open the `Fangscan` folder and run `Fangscan.exe`.
-3. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
-4. The fangscan window opens, and an icon with two fangs appears in the taskbar tray. It may be hidden under the **^** arrow.
-5. To start it with Windows, open **Settings** and turn on **Start with Windows**.
+1. Run `Fangscan-Setup-<version>.exe`. It installs for your Windows account only and needs no administrator rights.
+2. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
+3. The fangscan window opens, and an icon with two fangs appears in the taskbar tray. It may be hidden under the **^** arrow.
+
+It starts with Windows from then on; **Settings** has a switch for that. To update, run the newer installer: your settings, reports and quarantine stay.
+
+Without installing: unzip `Fangscan-<version>.zip` somewhere permanent and run `Fangscan.exe`.
 
 The window uses the browser you already have: Edge, Chrome, Brave or Vivaldi as a window of its own, or else a tab in your usual browser.
 
@@ -93,8 +95,9 @@ A script with a signature Windows trusts, such as the ones that come with Window
 
 ## Uninstall
 
-1. In **Settings**, turn off **Stop dangerous PowerShell code** if it's on, and **Start with Windows**. Then right-click the icon and click **Quit**.
-2. Delete the `Fangscan` folder and `%LOCALAPPDATA%\fangscan`, which holds the reports and the log.
+Go to Windows **Settings > Apps** and remove fangscan there. It turns off the PowerShell shield first if it's on, and asks whether your settings, reports and quarantine should go too. They stay unless you say so, in `%LOCALAPPDATA%\fangscan`.
+
+An unzipped copy isn't listed there. In **Settings**, turn off **Stop dangerous PowerShell code** and **Start with Windows**, quit it from its icon, then delete its folder and `%LOCALAPPDATA%\fangscan`.
 
 ## Limits
 
@@ -116,9 +119,10 @@ Exit code 0 means nothing was flagged, 1 means something was, 2 means an error.
 Needs Rust and JDK 17 on `PATH`. The bundled Java is made from that JDK, and the sandbox's second wall, Java's security manager, needs Java 17: newer JDKs refuse it, and the sandbox then relies on Rhino's lockdown alone.
 
 ```powershell
-.\package.ps1          # builds dist\Fangscan-<version>.zip
+.\package.ps1          # builds the installer, the ZIP and the website in dist
 cargo test --release   # scanner, sandbox and app tests
 .\tests\app\run.ps1    # the running app, end to end (needs Node)
+.\tests\setup\run.ps1  # installs, updates and removes it (run package.ps1 first)
 ```
 
 | Folder | What it is |
@@ -126,6 +130,7 @@ cargo test --release   # scanner, sandbox and app tests
 | `src/` | Rust scanner, its HTML report, and the wording both share (`words.js`) |
 | `jsbox/` | JVM sandbox (`JsBox.java`) and the Rhino JavaScript engine |
 | `app/` | The app: taskbar icon, folder watcher, local server and window (Rust and `app.html`) |
+| `site/` | The website. `package.ps1` fills in version and checksum and puts it in `dist\site`, ready to upload |
 | `shield/` | The add-on that Windows loads into PowerShell; `tests/shield/run.ps1` tries to break it |
 | `harness/`, `tests/harness.rs` | Detection harness: labelled samples and the scorecard runner |
 | `testkit/` | Measures fangscan on real malware in a sealed Windows Sandbox: see `testkit/README.md` |

@@ -6,6 +6,7 @@
 #[path = "../src/json.rs"]
 mod json;
 mod server;
+mod setup;
 mod shield;
 mod win;
 
@@ -110,6 +111,19 @@ fn main() {
             std::process::exit(shield::change(to == "on", Path::new(scanner))); // with administrator rights, see shield.rs
         }
     }
+    let (quiet, removing) = (arguments.iter().any(|a| a == "--quiet"), arguments.iter().any(|a| a == "--uninstall"));
+    let packed = setup::packed();
+    if removing || packed.is_some() {
+        win::only_windows_dlls();
+        let done = match packed {
+            Some(files) if !removing => files.and_then(|f| setup::install(&f, quiet)),
+            _ => setup::remove(quiet),
+        };
+        if let (Err(e), false) = (&done, quiet) {
+            win::say(&format!("That didn't work: {e}."));
+        }
+        std::process::exit(i32::from(done != Ok(true)));
+    }
     if !win::only_copy() {
         return;
     }
@@ -122,7 +136,7 @@ fn start() -> Result<(), String> {
     let home = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.to_path_buf())).ok_or("no folder")?;
     let scanner = std::env::var_os("FANGSCAN_SCANNER").map_or(home.join("scanner").join("fangscan.exe"), PathBuf::from);
     if !scanner.is_file() {
-        return Err(format!("the scanner is missing at {}", scanner.display()));
+        return Err(format!("the scanner is missing at {}. If you just downloaded fangscan, the download may be incomplete", scanner.display()));
     }
     let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?).join("fangscan");
     fs::create_dir_all(&data).map_err(|e| e.to_string())?;
@@ -155,7 +169,7 @@ fn start() -> Result<(), String> {
     }
     thread::spawn(move || app.collect(seen));
     thread::spawn(move || {
-        let (starts, shield) = (app.start_with_windows(None), shield::state(&app.scanner));
+        let (starts, shield) = (start_with_windows(&exe(), None), shield::state(&app.scanner));
         let mut s = app.state();
         (s.starts, s.shield) = (starts, shield);
     });
@@ -170,6 +184,22 @@ fn start() -> Result<(), String> {
     win::run(app);
     app.stop();
     Ok(())
+}
+
+fn exe() -> PathBuf {
+    std::env::current_exe().unwrap_or_default()
+}
+
+/// Whether Windows starts this program for the user, after changing it if `on` says so.
+fn start_with_windows(exe: &Path, on: Option<bool>) -> bool {
+    // The quotes are part of the value, for folders with spaces. "quiet" keeps the window closed.
+    let value = format!("\\\"{}\\\" quiet", exe.display());
+    let line = match on {
+        None => format!("query {RUN_KEY} /v fangscan"),
+        Some(true) => format!("add {RUN_KEY} /v fangscan /t REG_SZ /d \"{value}\" /f"),
+        Some(false) => format!("delete {RUN_KEY} /v fangscan /f"),
+    };
+    Command::new("reg").raw_arg(line).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success())
 }
 
 fn now() -> u64 {
@@ -208,18 +238,6 @@ impl App {
 
     fn set(&self, name: &str, value: &str) {
         let _ = fs::write(self.data.join("settings.txt"), with_setting(&self.settings(), name, value));
-    }
-
-    fn start_with_windows(&self, on: Option<bool>) -> bool {
-        let exe = std::env::current_exe().unwrap_or_default();
-        // The quotes are part of the value, for folders with spaces. "quiet" keeps the window closed.
-        let value = format!("\\\"{}\\\" quiet", exe.display());
-        let line = match on {
-            None => format!("query {RUN_KEY} /v fangscan"),
-            Some(true) => format!("add {RUN_KEY} /v fangscan /t REG_SZ /d \"{value}\" /f"),
-            Some(false) => format!("delete {RUN_KEY} /v fangscan /f"),
-        };
-        Command::new("reg").raw_arg(line).creation_flags(NO_WINDOW).output().is_ok_and(|o| o.status.success())
     }
 
     // ---------- the PowerShell shield ----------
@@ -544,8 +562,8 @@ impl App {
             "/api/set" => {
                 match body.split_once('=')? {
                     ("start", v) => {
-                        self.start_with_windows(Some(v == "on"));
-                        let starts = self.start_with_windows(None);
+                        start_with_windows(&exe(), Some(v == "on"));
+                        let starts = start_with_windows(&exe(), None);
                         self.state().starts = starts;
                     }
                     (name @ ("watch" | "auto-quarantine" | "scan-on-start" | "zip-depth"), v @ ("on" | "off" | "0" | "3")) => self.set(name, v),

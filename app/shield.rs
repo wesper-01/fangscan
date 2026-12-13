@@ -31,9 +31,12 @@ fn files(scanner: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
 
 /// Each version gets a folder of its own, as programs that are running still use the old files.
 fn home(files: &(Vec<u8>, Vec<u8>)) -> Option<PathBuf> {
-    // Not a secret, just a name: FNV-1a over both files.
-    let sum = files.0.iter().chain(&files.1).fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    Some(all_versions()?.join(format!("{sum:016x}")))
+    Some(all_versions()?.join(format!("{:016x}", sum(files.0.iter().chain(&files.1)))))
+}
+
+/// Tells contents apart, but is no protection against someone who wants two to look the same: FNV-1a.
+pub fn sum<'a>(bytes: impl IntoIterator<Item = &'a u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
 fn all_versions() -> Option<PathBuf> {
@@ -66,29 +69,18 @@ fn turn_on(scanner: &Path) -> Result<(), String> {
             fs::write(&path, body).map_err(|e| e.to_string())?;
         }
     }
-    let set = |key: &str, name: &str, text: &str| {
-        let (key, name, text) = (wide(key), wide(name), wide(text));
-        // SAFETY: all texts end with a zero, and the size of the last one includes it.
-        let status = unsafe { RegSetKeyValueW(LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), 1, text.as_ptr().cast(), text.len() as u32 * 2) };
-        if status == 0 { Ok(()) } else { Err(format!("Windows refused to save it ({status})")) }
-    };
-    set(CLASS, "", "fangscan")?;
-    set(PLACE, "", &home.join("shield.dll").to_string_lossy())?;
-    set(PLACE, "ThreadingModel", "Both")?;
+    set(LOCAL_MACHINE, CLASS, "", "fangscan")?;
+    set(LOCAL_MACHINE, PLACE, "", &home.join("shield.dll").to_string_lossy())?;
+    set(LOCAL_MACHINE, PLACE, "ThreadingModel", "Both")?;
     // Last: from here on Windows uses it.
-    set(LISTED, "", "fangscan")?;
+    set(LOCAL_MACHINE, LISTED, "", "fangscan")?;
     clean_up(Some(&home));
     Ok(())
 }
 
 fn turn_off() -> Result<(), String> {
     for key in [LISTED, CLASS] {
-        let key = wide(key);
-        // SAFETY: the text ends with a zero.
-        let status = unsafe { RegDeleteTreeW(LOCAL_MACHINE, key.as_ptr()) };
-        if status != 0 && status != NOT_FOUND {
-            return Err(format!("Windows refused to remove it ({status})"));
-        }
+        delete(LOCAL_MACHINE, key)?;
     }
     clean_up(None);
     Ok(())
@@ -155,6 +147,29 @@ pub fn ask(on: bool, scanner: &Path) -> Result<(), String> {
     if code == 0 { Ok(()) } else { Err("that didn't work, so it may be only half done. Try again".into()) }
 }
 
+/// Writes a text into the registry.
+pub fn set(root: Handle, key: &str, name: &str, text: &str) -> Result<(), String> {
+    write(root, key, name, 1, &wide(text).iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>())
+}
+
+pub fn set_number(root: Handle, key: &str, name: &str, number: u32) -> Result<(), String> {
+    write(root, key, name, 4, &number.to_le_bytes())
+}
+
+fn write(root: Handle, key: &str, name: &str, kind: u32, data: &[u8]) -> Result<(), String> {
+    let (key, name) = (wide(key), wide(name));
+    // SAFETY: both texts end with a zero, and pointer and length describe `data`.
+    let status = unsafe { RegSetKeyValueW(root, key.as_ptr(), name.as_ptr(), kind, data.as_ptr().cast(), data.len() as u32) };
+    if status == 0 { Ok(()) } else { Err(format!("Windows refused to save it ({status})")) }
+}
+
+/// Removes a key with everything in it. Fine if there is none.
+pub fn delete(root: Handle, key: &str) -> Result<(), String> {
+    // SAFETY: the text ends with a zero.
+    let status = unsafe { RegDeleteTreeW(root, wide(key).as_ptr()) };
+    if status == 0 || status == NOT_FOUND { Ok(()) } else { Err(format!("Windows refused to remove it ({status})")) }
+}
+
 /// The text in a key's main value.
 fn value(key: &str) -> Option<String> {
     let mut text = vec![0u16; 1024];
@@ -165,6 +180,7 @@ fn value(key: &str) -> Option<String> {
 }
 
 type Handle = *mut c_void;
+pub const CURRENT_USER: Handle = 0x8000_0001_u32 as i32 as isize as Handle;
 const LOCAL_MACHINE: Handle = 0x8000_0002_u32 as i32 as isize as Handle;
 const NOT_FOUND: i32 = 2;
 

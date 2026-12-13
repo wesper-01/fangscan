@@ -28,3 +28,5 @@ harness = false
 # Names of functions are of no use to the people who run it, and triple the size of the add-on.
 [profile.release]
 strip = true
+# Leaves out what isn't used, also libraries of Windows that could be planted next to the installer.
+lto = true
