@@ -83,8 +83,10 @@ Compress-Archive -Path $app -DestinationPath "$dist\Fangscan-$version.zip"
 
 # The website, ready to upload: the page with this version's numbers, next to the installer.
 New-Item -ItemType Directory "$dist\site" | Out-Null
-Copy-Item "$root\site\*.png", "$root\THIRD-PARTY-NOTICES.txt", $setup "$dist\site\"
-$page = [IO.File]::ReadAllText("$root\site\index.html").Replace('{{VERSION}}', $version)
-$page = $page.Replace('{{SIZE}}', [string] [math]::Round((Get-Item $setup).Length / 1MB)).Replace('{{SHA256}}', (Get-FileHash $setup -Algorithm SHA256).Hash)
-[IO.File]::WriteAllText("$dist\site\index.html", $page)
+Copy-Item "$root\site\*", "$root\THIRD-PARTY-NOTICES.txt", $setup "$dist\site\"
+foreach ($file in Get-Item "$dist\site\*.html") {
+    $page = [IO.File]::ReadAllText($file.FullName).Replace('{{VERSION}}', $version)
+    $page = $page.Replace('{{SIZE}}', [string] [math]::Round((Get-Item $setup).Length / 1MB)).Replace('{{SHA256}}', (Get-FileHash $setup -Algorithm SHA256).Hash)
+    [IO.File]::WriteAllText($file.FullName, $page)
+}
 "Built $dist\site"

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy of fangscan</title>
+<meta name="description" content="What fangscan and its website keep, where, and how to delete it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='4' fill='%2312100e'/%3E%3Cpath d='M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z' fill='%23efe8dc'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wide">
+  <a class="brand" href="./"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#efe8dc"/></svg>fangscan</a>
+  <nav aria-label="Main"><a href="./#checks">What it checks</a><a href="./#limits">What it misses</a><a href="./#install">Install</a></nav>
+</header>
+<main class="wide"><div class="plain">
+<h1>Privacy policy</h1>
+<p>fangscan has no server. What it finds on your PC stays on your PC, and its developer never sees it.</p>
+<p class="mute">Last changed on 13 December 2026.</p>
+
+<h2>The app</h2>
+<p>fangscan never connects to the internet. It sends no files, names, reports, statistics or crash reports, and it doesn't look for updates. Its window is a page that your own browser shows, and that page comes from your PC too. If you click a link in a report, such as one to the MITRE ATT&amp;CK website, your browser opens that website as usual.</p>
+
+<h2>What it keeps on your PC</h2>
+<p>These are in the folder <span class="mono">%LOCALAPPDATA%\fangscan</span>:</p>
+<ul>
+<li>your settings and the lists of files you said you trust</li>
+<li>a history of up to 1,000 checks: when, how many files, how many were bad, and a title such as the name of a file</li>
+<li>the files that still need your decision: where they are and why they stood out</li>
+<li>files you put in quarantine, scrambled so that they can't run, and where they came from</li>
+<li>if you turned the PowerShell shield on: when it stopped code and why, but never the code itself</li>
+</ul>
+<p>While it checks an archive, some of the files in it are unpacked to your temporary folder for a moment and then deleted. Files you drop on the window are copied, checked, and the copy is deleted. A password you enter for a locked file is used for that one check and not saved.</p>
+<p>Anyone who can use your Windows account can read this folder.</p>
+
+<h2>Deleting it</h2>
+<p>Remove fangscan under Windows Settings, then Apps. It asks whether to delete all of the above too. If you say no, you can delete the folder yourself at any time.</p>
+
+<h2>This website</h2>
+<p>The site sets no cookies, has no tracking and loads nothing from other websites. It's hosted on GitHub Pages. GitHub logs the IP address of every visitor for security purposes. That happens at GitHub, and the developer of fangscan can't see those logs. The <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">privacy statement of GitHub</a> says what they do with them and what rights you have.</p>
+
+<h2>If you ask a question or report a problem</h2>
+<p>Questions and reports go through the <a href="https://github.com/wesper-01/get-fangscan/issues">GitHub page of fangscan</a>. Everything there is public, including your GitHub name. Please don't post private files, passwords or reports with personal names in them.</p>
+
+<h2>Changes</h2>
+<p>If a later version of fangscan ever sends or keeps anything else, this page will say so before that version comes out.</p>
+</div></main>
+<footer><div class="wide mute"><span>fangscan {{VERSION}}, test version</span><nav aria-label="More"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/wesper-01/get-fangscan/issues">Contact</a><a href="THIRD-PARTY-NOTICES.txt">Licenses</a></nav></div></footer>
+</body>
+</html>
