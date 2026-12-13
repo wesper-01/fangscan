@@ -4,6 +4,8 @@ fangscan watches your Downloads and Desktop folders and checks every new file fo
 
 It's a second opinion, not an antivirus: keep Microsoft Defender on.
 
+fangscan is built to be your **second check**. Upload a file to VirusTotal (free) first; its engines look mostly for malware they already know. fangscan looks differently: it runs risky scripts in a sandbox and decodes hidden content. When it flags a file you can look it up on VirusTotal in one click, straight from the app. It opens content hidden with a findable key (XOR, base64, gzip, AES when the key is in the file); it cannot break real encryption whose key it does not have.
+
 ## Install
 
 1. Run `Fangscan-Setup-<version>.exe`. It installs for your Windows account only and needs no administrator rights.

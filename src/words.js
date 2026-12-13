@@ -78,6 +78,50 @@ const inDocument = f => ["PDF", "document"].includes(archiveOf(f));
 const last = path => path.split(/[\\/]/).pop();
 const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
 
+// What fangscan looked at for this file, and whether each check flagged something. Honest: a check with no
+// flag means nothing stood out there, not that the file is safe. Shared by the app and the report.
+function checksFor(f) {
+  const ext = nameOf(f).split(".").pop().toLowerCase();
+  const kind = Object.keys(KINDS).find(k => KINDS[k].split(" ").includes(ext)) || "";
+  const isProgram = kind === "Program", isScript = kind.startsWith("Script"), isJS = ["js", "mjs", "cjs"].includes(ext);
+  const isBox = ["Archive", "Disc image", "Virtual disk"].includes(kind), isDoc = ["PDF", "Word document", "Excel workbook", "PowerPoint presentation"].includes(kind);
+  const any = re => f.reasons.some(r => re.test(r[1]));
+  const ran = f.chain.length || f.network.length || f.triggers.length || isEvasive(f) || any(/^\[sandbox\]/);
+  const out = [], add = (on, bad, ok) => out.push({ state: on ? "flag" : "ok", label: on ? bad : ok });
+  add(any(/^(program disguised as|double extension|right-to-left)/), "Its name hides what it really is", "Its name matches the real file");
+  if (isBox || isDoc || f.inside) add(!!f.inside || any(/^(more archives|tries to unpack|can't be unpacked|the only file in|locked to keep|hidden in a document|hides macros|has macros|has a macro)/), "Found a problem inside it", "Looked inside, found nothing wrong");
+  if (isProgram || isScript) {
+    const broken = f.techniques.includes("T1553.002") || any(/signed.*(chang|broke|expir)|signature.*(chang|broke|bad|invalid)/i);
+    if (broken) out.push({ state: "flag", label: "Its signature is broken, so it was changed after signing" });
+    else add(any(/not signed/i), "No maker has signed it", "Checked who signed it");
+  }
+  if (any(/^\[decoded\]/)) out.push({ state: "flag", label: "Decoded hidden content and found more" });
+  if (isJS && ran) out.push({ state: "flag", label: "Ran it in the sandbox and watched it misbehave" });
+  add(any(/^on your list/), "Matches your known-malware list", "Not on your known-malware list");
+  if (f.indicators.length) add(any(/^contacts an address/), "Contacts a known bad address", "Its web addresses aren't on your bad-address list");
+  return out;
+}
+// VirusTotal page for this file's fingerprint, so fangscan can be the second check. Empty for files inside archives.
+const vtUrl = f => f.hash ? "https://www.virustotal.com/gui/file/" + f.hash : "";
+function checklist(f) {
+  const ul = el("ul", "checklist");
+  for (const c of checksFor(f)) {
+    const li = el("li", c.state);
+    li.append(el("span", "mark", c.state === "flag" ? "!" : "✓"), el("span", "", c.label));
+    ul.append(li);
+  }
+  return ul;
+}
+// What fangscan checks every file for, as relevant: shown on the all-clear screen to reassure new users.
+const CAPABILITIES = [
+  "The real file type, even when the name lies",
+  "Inside archives, disc images and documents",
+  "Who signed programs and scripts",
+  "How risky JavaScript behaves, in a sealed sandbox",
+  "Hidden and lightly encrypted content, decoded",
+  "Your own list of known malware and bad addresses",
+];
+
 // The path is chosen by whoever named the file. PowerShell also ends a '...' string at the curly quotes
 // ‘ ’ ‚ ‛, so all four are doubled too; -LiteralPath keeps [ and ] in names from acting as wildcards.
 function psQuote(s) { return "'" + s.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"; }

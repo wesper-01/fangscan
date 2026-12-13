@@ -63,6 +63,12 @@ details > summary { cursor: pointer; }
 .more > summary { color: var(--text-2); padding: 6px 8px; margin-left: -8px; border-radius: 6px; width: fit-content; }
 .button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 18px; margin-top: 16px; cursor: pointer; }
 
+.checklist { list-style: none; margin: 8px 0 0; padding: 0; }
+.checklist li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; }
+.checklist .mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-top: 1px; }
+.checklist li.ok { color: var(--text-2); } .checklist li.ok .mark { background: rgba(20,224,126,0.16); color: var(--good); }
+.checklist li.flag { color: var(--text); } .checklist li.flag .mark { background: rgba(255,82,71,0.18); color: var(--critical); }
+.vt { margin-top: 6px; font-size: 14px; } .vt a { color: var(--series-1); }
 .detail h4 { font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
 .detail ul { margin: 0; padding-left: 18px; }
 .behaviour { display: grid; grid-template-columns: 3fr 2fr; gap: 0 32px; }
@@ -245,6 +251,13 @@ function technical(f) {
   return box;
 }
 
+function vtLine(f) {
+  if (!vtUrl(f)) return document.createComment("");
+  const p = el("p", "vt"), a = el("a", "", "Look this file up on VirusTotal");
+  a.href = vtUrl(f); a.target = "_blank"; a.rel = "noopener noreferrer";
+  p.append(a);
+  return p;
+}
 function card(f) {
   const box = el("article", "file"), label = el("div", "label"), signs = el("ul", "signs");
   const [kind, text] = VERDICT[verdictOf(f)];
@@ -252,7 +265,9 @@ function card(f) {
   for (const sign of signsOf(f)) signs.append(el("li", "", sign));
   box.append(label, el("h2", "", nameOf(f)),
     el("div", "place", kindOfFile(f) + (f.inside ? ", inside " + last(f.path) : "") + ", in " + last(folderOf(f.path))),
+    vtLine(f),
     el("h3", "", "Warning signs"), signs,
+    el("h3", "", "What fangscan checked"), checklist(f),
     el("h3", "", f.inside ? "Did you open this file from the ZIP?" : "Did you open this file?"),
     choice("No, or I only downloaded it", ifNotOpened(f)), choice("Yes, or I'm not sure", ifOpened(f)), technical(f));
   return box;

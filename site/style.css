@@ -80,3 +80,5 @@ footer .wide { display: flex; align-items: center; flex-wrap: wrap; justify-cont
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .mono { font: 15px/1.5 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
 footer nav a { color: inherit; }
+.second a { color: var(--green); }
+.second p + p { margin-top: 18px; }
