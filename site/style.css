@@ -1,28 +1,28 @@
 /* The same design as the app, see DESIGN.md. */
 :root {
   color-scheme: dark;
-  --ground: #12100e; --panel: #1b1815; --line: #332d27; --edge: #71665a;
-  --text: #efe8dc; --soft: #cbc2b4; --mute: #a89f92; --brass: #c9ad7c; --danger: #e58a6c;
-  --serif: "Sitka Banner", "Sitka Display", Sitka, Constantia, Georgia, serif;
+  --ground: #0a0d0c; --panel: #121715; --line: #27302c; --edge: #64756d;
+  --text: #eef4f1; --soft: #bcc8c2; --mute: #93a19a; --green: #14e07e; --danger: #ff5247; --ink: #05130c;
+  --head: Bahnschrift, "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
 }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 24px; }
 body { margin: 0; background: var(--ground); color: var(--text); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
 h1, h2, h3, p, ul, ol, figure, dl, dd { margin: 0; }
-h1, h2, h3 { font-family: var(--serif); font-weight: 400; text-wrap: balance; }
-h1 { font-size: clamp(46px, 8.4vw, 104px); line-height: .98; letter-spacing: -.02em; }
+h1, h2, h3 { font-family: var(--head); font-weight: 600; text-wrap: balance; }
+h1 { font-size: clamp(46px, 8.8vw, 112px); line-height: .98; letter-spacing: -.025em; }
 h2 { font-size: clamp(32px, 4.4vw, 50px); line-height: 1.08; letter-spacing: -.012em; }
 h3 { font-size: 23px; line-height: 1.3; }
 a { color: inherit; text-decoration-color: var(--edge); text-underline-offset: 5px; }
 a:hover { text-decoration-color: currentColor; }
-:focus-visible { outline: 2px solid var(--brass); outline-offset: 4px; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
 img { display: block; width: 100%; height: auto; }
 .wide { max-width: 1160px; margin-inline: auto; padding-inline: clamp(20px, 4vw, 48px); }
 .soft { color: var(--soft); } .mute { color: var(--mute); font-size: 15px; }
 p { text-wrap: pretty; max-width: 62ch; }
 
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 32px; padding-top: 18px; padding-bottom: 18px; }
-.brand { display: flex; align-items: center; gap: 12px; min-height: 44px; font-family: var(--serif); font-size: 23px; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 12px; min-height: 44px; font-family: var(--head); font-weight: 600; font-size: 22px; text-decoration: none; } .brand svg { color: var(--green); }
 nav { display: flex; flex-wrap: wrap; gap: 0 26px; }
 nav a { display: flex; align-items: center; min-height: 44px; color: var(--soft); text-decoration: none; }
 nav a:hover { color: var(--text); }
@@ -30,17 +30,17 @@ nav a:hover { color: var(--text); }
 .hero { padding-top: clamp(40px, 7vw, 96px); }
 .hero .below { margin-top: 32px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 32px 64px; }
 .hero .lead { flex: 1 1 420px; max-width: 46ch; font-size: clamp(18px, 2vw, 21px); color: var(--soft); }
-.get { display: inline-flex; align-items: center; min-height: 56px; padding: 0 30px; border-radius: 3px; background: var(--text); color: var(--ground); font-size: 18px; font-weight: 600; text-decoration: none; transition: background .15s; }
-.get:hover { background: #fffaf0; }
+.get { display: inline-flex; align-items: center; min-height: 56px; padding: 0 30px; border-radius: 4px; background: var(--green); color: var(--ink); font-size: 18px; font-weight: 600; text-decoration: none; transition: background .15s; }
+.get:hover { background: #5cf0a8; }
 .get + p { margin-top: 12px; }
 .shot { margin-top: clamp(40px, 6vw, 72px); }
-.shot img { border: 1px solid var(--line); border-radius: 3px; }
+.shot img { border: 1px solid var(--line); border-radius: 4px; }
 .shot figcaption { margin-top: 14px; }
 
 section { margin-top: clamp(80px, 12vw, 152px); }
 .dig { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 40px 72px; align-items: center; }
 .dig p { margin-top: 20px; }
-.nest { padding: 26px; border-radius: 3px; background: var(--panel); font-family: "Cascadia Mono", Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; }
+.nest { padding: 26px; border-radius: 4px; background: var(--panel); font-family: "Cascadia Mono", Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; }
 .nest .nest { margin-top: 18px; padding: 18px 0 0 22px; border-top: 1px solid var(--line); border-radius: 0; }
 .nest small { display: block; margin-top: 2px; font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--mute); }
 .nest .bad, .nest .bad small { color: var(--danger); }
@@ -51,18 +51,20 @@ section { margin-top: clamp(80px, 12vw, 152px); }
 .limits { background: var(--panel); padding: clamp(56px, 8vw, 104px) 0; }
 .limits dl { margin-top: 40px; border-top: 1px solid var(--line); }
 .limits dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 6px 48px; padding: 22px 0; border-bottom: 1px solid var(--line); }
-.limits dt { font-family: var(--serif); font-size: 23px; line-height: 1.3; } .limits dd { color: var(--soft); }
+.limits dt { font-family: var(--head); font-weight: 600; font-size: 21px; line-height: 1.3; } .limits dd { color: var(--soft); }
 
-.quiet h2 { max-width: 18ch; } .quiet p { margin-top: 24px; font-size: 19px; color: var(--soft); }
+/* The one full field of the color, for the one promise that matters most. */
+.quiet { margin-top: 0; background: var(--green); color: var(--ink); padding: clamp(64px, 9vw, 120px) 0; }
+.quiet h2 { font-size: clamp(40px, 6.4vw, 80px); line-height: 1; } .quiet p { margin-top: 24px; font-size: 20px; } .quiet a { text-decoration-color: currentColor; } .quiet :focus-visible { outline-color: var(--ink); }
 
 .install { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px 72px; }
 .install ol { margin-top: 32px; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 26px; }
 .install li { position: relative; padding-left: 44px; color: var(--soft); counter-increment: n; }
-.install li::before { content: counter(n); position: absolute; left: 0; top: -6px; color: var(--text); font-family: var(--serif); font-size: 27px; line-height: 1.3; }
+.install li::before { content: counter(n); position: absolute; left: 0; top: -6px; color: var(--green); font-family: var(--head); font-weight: 600; font-size: 26px; line-height: 1.35; }
 .install li b { color: var(--text); font-weight: 600; }
 .install aside { align-self: end; }
 .install aside p { margin: 10px 0 18px; }
-code { display: block; padding: 14px 16px; border-radius: 3px; background: var(--panel); color: var(--soft); font: 14px/1.6 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+code { display: block; padding: 14px 16px; border-radius: 4px; background: var(--panel); color: var(--soft); font: 14px/1.6 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
 
 footer { margin-top: clamp(80px, 12vw, 152px); border-top: 1px solid var(--line); padding: 28px 0 40px; }
 footer .wide { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; }

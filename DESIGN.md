@@ -1,27 +1,29 @@
 # fangscan design direction
 
-**Direction, chosen by the owner:** quiet luxury. Warm near-black, bone and one muted metal tone; an elegant serif headline and lots of space.
+**Direction, chosen by the owner:** one strong color that fits security, one dark background, premium, and it must feel secure.
 **For:** people who are not security experts, deciding what to do about a file.
-**Dial:** ENERGY 2 / RHYTHM 2 / MOTION 2
+**Dial:** ENERGY 3 / RHYTHM 2 / MOTION 2
 
-The main screen has one job: is there something I need to deal with? If yes, those files come first. If no, checking a file does.
+The main screen has one job: is there something I need to deal with? The block at the top answers before anyone reads a word. If files are waiting they come next, otherwise checking a file does.
 
 | Decision | Reason |
 |---|---|
-| Fixed dark theme | The fangs are bone on dark; on a light page the mark disappears |
-| Ground `#12100e`, panel `#1b1815`, bone `#efe8dc` | Warm, so it reads as calm rather than as a hacker tool |
-| Brass `#c9ad7c` | The only accent: "take a look", the scan's progress, keyboard focus |
-| Rust `#e58a6c` | Danger only, never decoration |
-| Sitka for headlines, Segoe UI for text | Sitka is a serif made for large sizes; both come with Windows, so the app stays offline |
-| The fangs | The one motif: the mark, the needle of the meter, and the mouth that closes during a scan |
+| Ground `#0a0d0c`, panel `#121715` | Near-black with a trace of the green, so both belong together. Dark only: the block needs the contrast |
+| Green `#14e07e` | The one color. It means "all clear", which is what the product is for, and most security companies use blue |
+| The solid block | Its color is the answer: green is fine, white wants a look, red is danger. Always with words and an icon, never color alone |
+| Red `#ff5247` | Danger only. White, not amber, for "not sure", so that red stays the only alarm |
+| Dark text `#05130c` on the block | One ink per block makes it look like a sign, and it is easy to read |
+| Bahnschrift for headlines | DIN, the lettering of machines and signs: exact and solid. Comes with Windows, so the app stays offline |
+| Segoe UI for text | What Windows itself uses, easy to read when small |
+| The fangs | The one motif: the mark and the mouth that closes during a scan. They turn green when they work |
 | Meter marks | Each mark is one file: more waiting files push the needle further into its zone |
-| Corners of 3 px | Precise edges; nothing is a pill except the on/off switches |
+| Corners of 4 px | Exact edges; nothing is a pill except the on/off switches |
 | Hairlines instead of cards | Lists are read top to bottom; a box per row would shout |
 | Motion | The needle swings to a new result, the week's line draws once, the mouth follows the scan. Nothing loops |
 
 ## The website
 
 The same look, for people who download mods and tools and don't know fangscan yet. One job: say what it does, what it misses, and hand over the installer.
-**Dial:** ENERGY 2 / RHYTHM 2 / MOTION 1. Nothing moves, so nothing distracts from the pictures of the real app.
+**Dial:** ENERGY 3 / RHYTHM 2 / MOTION 1. Nothing moves, so nothing distracts from the pictures of the real app. One full field of green, for the promise that matters most: files stay on the PC.
 
 Every sentence must be true today. No numbers about detection until it has been measured on real malware, no quotes nobody said.

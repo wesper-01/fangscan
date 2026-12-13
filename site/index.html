@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fangscan: is this download safe?</title>
 <meta name="description" content="fangscan checks mods, tools and other downloads on your Windows PC and tells you in plain words what it found.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='4' fill='%2312100e'/%3E%3Cpath d='M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z' fill='%23efe8dc'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='4' fill='%230a0d0c'/%3E%3Cpath d='M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z' fill='%2314e07e'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="wide">
-  <a class="brand" href="#top"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#efe8dc"/></svg>fangscan</a>
+  <a class="brand" href="#top"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="currentColor"/></svg>fangscan</a>
   <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#limits">What it misses</a><a href="#install">Install</a></nav>
 </header>
 <main id="top">
@@ -20,7 +20,7 @@
       <p class="lead">fangscan checks mods, tools and everything else you download, as soon as it arrives. If something is wrong, it says so in plain words and tells you what to do.</p>
       <div><a class="get" href="Fangscan-Setup-{{VERSION}}.exe" download>Download for Windows</a><p class="mute">Test version {{VERSION}}, {{SIZE}} MB, free</p></div>
     </div>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1800"><img src="app.png" width="2360" height="1200" alt="The fangscan window: 1 file needs you. A meter points at Danger. Below it, install.js is marked as dangerous because it acts harmless when it thinks it's being checked."></picture><figcaption class="mute">The real app, checking a fake game mod made for this picture.</figcaption></figure>
+    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1520"><img src="app.png" width="2360" height="1400" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at Safe. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
   </div>
 
   <section id="checks" class="wide dig">
@@ -39,7 +39,7 @@
   <section class="wide actor">
     <h2>Some malware behaves while it's being watched</h2>
     <p class="soft">So fangscan runs suspicious JavaScript in a sealed sandbox several times: on a computer that looks like a test lab, and on one that looks like yours. A script that only misbehaves on the second one has given itself away. The sandbox holds no real files and has no internet.</p>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="2840"><img src="file.png" width="2360" height="1680" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture><figcaption class="mute">What you see for a dangerous file: what to do, and why.</figcaption></figure>
+    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="3000"><img src="file.png" width="2360" height="1860" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture><figcaption class="mute">What you see for a dangerous file, here a fake game mod made for this picture: what to do, and why.</figcaption></figure>
   </section>
 
   <section id="limits" class="limits">
@@ -54,10 +54,10 @@
     </div>
   </section>
 
-  <section class="wide quiet">
+  <section class="quiet"><div class="wide">
     <h2>Your files stay on your PC</h2>
     <p>No account, no ads and no uploads. fangscan never goes online, not even to look for updates. New versions appear on this page. The <a href="privacy.html">privacy policy</a> lists everything it keeps.</p>
-  </section>
+  </div></section>
 
   <section id="install" class="wide install">
     <div>
