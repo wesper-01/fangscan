@@ -30,3 +30,6 @@ harness = false
 strip = true
 # Leaves out what isn't used, also libraries of Windows that could be planted next to the installer.
 lto = true
+# Hostile files choose the sizes and offsets the parsers add up. An overflow then panics, and the scan reports that
+# file as not checked (catch_unwind in main), instead of wrapping around to a wrong but quiet number.
+overflow-checks = true

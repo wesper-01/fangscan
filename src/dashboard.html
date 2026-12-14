@@ -130,6 +130,7 @@ pre.cmd { user-select: all; }
 .tip strong { display: block; font-size: 15px; }
 .tip span { color: var(--text-2); word-break: break-all; }
 
+#unchecked-list li { overflow-wrap: anywhere; margin: .5rem 0; }
 </style>
 </head>
 <body>
@@ -154,6 +155,12 @@ pre.cmd { user-select: all; }
   </div>
   <div id="files"></div>
   <button class="button" id="show-more" hidden></button>
+
+  <details class="section" id="unchecked" hidden>
+    <summary id="unchecked-title"></summary>
+    <p class="sub">fangscan could not fully check these, so it can't say they are safe. Damaged or unusual archives, files it can't read and sandbox runs that timed out end up here.</p>
+    <ul id="unchecked-list"></ul>
+  </details>
 
   <details class="section">
     <summary>What do the labels mean?</summary>
@@ -220,6 +227,18 @@ byId("advice").textContent = malware
   ? "Don't open " + (malware === 1 ? "it" : "them") + ". Below you can see why, and what to do." + (suspicious ? " " + count(suspicious, "more file needs", "more files need") + " a closer look." : "")
   : suspicious ? "It may be fine. Below you can see what stood out, and how to decide."
   : "No scanner catches everything, so still be careful with files you didn't expect, and keep Microsoft Defender on.";
+// Older reports have no "unchecked" list.
+const unchecked = data.unchecked || [];
+if (unchecked.length) {
+  byId("unchecked").hidden = false;
+  byId("unchecked-title").textContent = count(unchecked.length, "file was", "files were") + " not fully checked";
+  for (const [at, why] of unchecked.slice(0, 500)) {
+    const item = el("li", "", at);
+    item.append(el("p", "sub", why));
+    byId("unchecked-list").append(item);
+  }
+  if (!malware && !suspicious) byId("headline").textContent = "Nothing dangerous found in what could be checked";
+}
 byId("checked").textContent = count(data.files, "file", "files") + " checked in " + (data.seconds < 1 ? "less than a second" : duration(data.seconds)) + ".";
 for (const h of document.querySelectorAll("h3[data-icon]")) h.prepend(icon(h.dataset.icon));
 

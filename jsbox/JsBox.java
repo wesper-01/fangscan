@@ -29,7 +29,14 @@ import java.util.regex.Pattern;
 public class JsBox {
     static final int MAX_NOISE = 400, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100;
     static final long BUDGET = 50_000_000; // interpreter instructions before the script is killed
+    /** The TypeScript converter is a big program itself, but it still gets an end: attacker input is what it reads. */
+    static final long CONVERT_BUDGET = 4_000_000_000L;
     static final int STALL_MS = 3000; // no instruction counted for this long: stuck inside one built-in call
+    /**
+     * Rhino's names for Java. initSafeStandardObjects() leaves them out; a script that reaches for one is told it
+     * isn't there (undefined), and the trace says "blocked:" so the attempt is reported instead of lost in a catch.
+     */
+    static final String[] JAVA_NAMES = {"java", "javax", "Packages", "JavaImporter", "JavaAdapter", "importPackage", "importClass", "getClass"};
     static final String[] HOSTS = {
         "WScript", "WSH", "ActiveXObject", "GetObject", "document", "location", "navigator", "screen",
         "XMLHttpRequest", "fetch", "require", "process", "module", "exports", "Buffer", "console",
@@ -110,6 +117,7 @@ public class JsBox {
     static int[] quota = {};
     static int noise; // lines left for calls no rule matches; none during warm-up
     static volatile long budget;
+    static boolean converting;
     static long skewMs;
     static final List<String[]> encoded = new ArrayList<>(); // {what btoa returned, what went in}
     static final Map<String, Object> storage = new HashMap<>();
@@ -145,17 +153,18 @@ public class JsBox {
         // this JVM may not touch files, the network, other programs or private Java internals.
         String converter = args[1].equals("convert") ? Files.readString(Path.of(args[3])) : null;
         runOnce(WARMUP);
-        String guard = "security-manager";
         try {
             System.setSecurityManager(new SecurityManager());
-        } catch (UnsupportedOperationException e) {
-            guard = "rhino-only"; // Java 18+ refuses it: Rhino's own lockdown is then the only wall
+        } catch (UnsupportedOperationException | SecurityException e) {
+            // Java 24+ has no SecurityManager. Rather than run hostile code behind one wall instead of two, don't run it.
+            out.println("unavailable: this Java has no SecurityManager (needs Java 17-23), so the sample was not run");
+            return;
         }
         if (converter != null) {
             convert(converter, src);
             return;
         }
-        out.println("== guard " + guard);
+        out.println("== guard security-manager");
         patterns = new String(System.in.readAllBytes(), StandardCharsets.UTF_8).lines().filter(p -> !p.isEmpty()).toArray(String[]::new);
         quota = new int[patterns.length];
         Arrays.fill(quota, PER_RULE);
@@ -164,14 +173,17 @@ public class JsBox {
         runOnce(conditionalCompilation(src));
     }
 
-    /** Ends the run when the script hangs where instructions aren't counted, such as indexOf over 4 billion slots. */
+    /**
+     * Ends the run when the script hangs where instructions aren't counted, such as indexOf over 4 billion slots.
+     * halt() is allowed under the SecurityManager: code from the class path always holds exitVM.
+     */
     static void watchdog() {
         Thread t = new Thread(() -> {
             for (long last = -1; ; last = budget) {
                 try { Thread.sleep(STALL_MS); } catch (InterruptedException e) { return; }
                 if (budget == last) {
                     out.println("killed: stuck inside one built-in call");
-                    Runtime.getRuntime().halt(0);
+                    Runtime.getRuntime().halt(converting ? 3 : 0); // a cut-off conversion must not pass as finished
                 }
             }
         });
@@ -199,10 +211,13 @@ public class JsBox {
      * running behind the same walls as a sample. The result goes to stdout.
      */
     static void convert(String converter, String src) throws InterruptedException {
+        converting = true;
+        watchdog();
         Thread t = new Thread(null, () -> {
             try (Context cx = factory.enterContext()) {
-                budget = Long.MAX_VALUE; // fangscan's own time limit still applies
+                budget = CONVERT_BUDGET; // fangscan's 20 s limit and the job object's memory limit still apply too
                 cx.setInterpretedMode(true);
+                cx.setInstructionObserverThreshold(100_000);
                 cx.setLanguageVersion(Context.VERSION_ES6);
                 cx.setClassShutter(className -> false);
                 ScriptableObject g = cx.initSafeStandardObjects();
@@ -213,6 +228,8 @@ public class JsBox {
                     "var options = {target: 1, module: 1, downlevelIteration: true, allowJs: true}, old = ts.transpile(source, options);",
                     "/\\bawait\\b/.test(old) ? ts.transpile('(async function () {' + ts.transpile(source, {target: 9, module: 1}) + '\\n})()', options) : old"), "convert", 1, null)));
                 out.flush();
+            } catch (Killed k) {
+                System.exit(3); // half a conversion is no use; fangscan sees the failure and keeps the original
             }
         }, "convert", 64 << 20); // deeply nested code needs a deep stack
         t.start();
@@ -269,9 +286,24 @@ public class JsBox {
             out.println("exit: " + cut(oneLine(e.getMessage())));
         } catch (Killed k) {
             out.println("killed: " + k.getMessage());
+        } catch (SecurityException e) {
+            out.println(refused(e));
         } catch (Throwable t) { // OutOfMemoryError, StackOverflowError...
             out.println("killed: " + t.getClass().getName());
         }
+    }
+
+    /**
+     * A SecurityException means the script got past Rhino's lockdown and the JVM's second wall stopped it. That must
+     * never pass as an ordinary script error, so it gets a line of its own.
+     */
+    static String refused(Throwable e) {
+        return "blocked: security-manager refused " + cut(oneLine(String.valueOf(e.getMessage())));
+    }
+
+    static SecurityException securityCause(Throwable e) {
+        for (Throwable c = e; c != null; c = c.getCause()) if (c instanceof SecurityException) return (SecurityException) c;
+        return null;
     }
 
     /**
@@ -280,6 +312,21 @@ public class JsBox {
      */
     static void hooks(Context cx, ScriptableObject g) {
         for (String host : HOSTS) g.put(host, g, new Spy(g, host, host));
+        for (String name : JAVA_NAMES) {
+            // Reads as undefined, as in a browser; a script's own variable of that name replaces the trap.
+            ScriptableObject trap = (ScriptableObject) cx.newObject(g);
+            trap.put("get", trap, new LambdaFunction(g, "get", 0, (c, s, t, a) -> {
+                log("blocked: Java access (" + name + ") is not available in the sandbox");
+                return Undefined.instance;
+            }));
+            trap.put("set", trap, new LambdaFunction(g, "set", 1, (c, s, t, a) -> {
+                g.delete(name);
+                g.put(name, g, a.length > 0 ? a[0] : Undefined.instance);
+                return Undefined.instance;
+            }));
+            trap.put("configurable", trap, true);
+            g.defineOwnProperty(cx, name, trap);
+        }
         g.put("window", g, g);
         for (String name : new String[] {"self", "top", "parent", "frames", "global"}) g.put(name, g, g);
         for (String name : new String[] {"outerWidth", "outerHeight", "innerWidth", "innerHeight"}) g.put(name, g, profile.get(lower(name)));
@@ -346,7 +393,12 @@ public class JsBox {
     static double now() { return System.currentTimeMillis() + skewMs; }
 
     static void run(Runnable r) {
-        try { r.run(); } catch (RhinoException e) { log("error: " + e.details()); }
+        try {
+            r.run();
+        } catch (RhinoException e) {
+            SecurityException refused = securityCause(e);
+            log(refused != null ? refused(refused) : "error: " + e.details());
+        }
     }
 
     /**

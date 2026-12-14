@@ -106,11 +106,10 @@ static APP: OnceLock<App> = OnceLock::new();
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
-    if let [_, what, to, scanner] = arguments.as_slice() {
-        if what == "--shield" {
+    if let [_, what, to, scanner] = arguments.as_slice()
+        && what == "--shield" {
             std::process::exit(shield::change(to == "on", Path::new(scanner))); // with administrator rights, see shield.rs
         }
-    }
     let (quiet, removing) = (arguments.iter().any(|a| a == "--quiet"), arguments.iter().any(|a| a == "--uninstall"));
     let packed = setup::packed();
     if removing || packed.is_some() {
@@ -288,7 +287,8 @@ impl App {
                 }
             }
             // Files that arrive during a scan go together afterwards, instead of as many small scans.
-            if { let s = self.state(); s.running.is_some() || s.queued > 0 } {
+            let busy = { let s = self.state(); s.running.is_some() || s.queued > 0 };
+            if busy {
                 continue;
             }
             let ready: Vec<PathBuf> = waiting.iter().filter(|(p, t)| t.elapsed() >= QUIET && (!p.exists() || can_read(p))).map(|(p, _)| p.clone()).collect();

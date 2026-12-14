@@ -388,7 +388,8 @@ impl Lock {
 fn strong(password: &[u8], salt: &[u8], revision: i64) -> Option<Vec<u8>> {
     let mut key = decrypt::hash(Hash::Sha256, &[password, salt].concat())?;
     let mut round = 0;
-    while revision >= 6 {
+    // Ends by round 288 at the latest: the last byte is at most 255.
+    while revision >= 6 && round < 300 {
         let once = [password, &key].concat();
         let packed = decrypt::aes_lock(&key[..16], &key[16..32], &once.repeat(64))?;
         let alg = match packed[..16].iter().map(|&b| u32::from(b)).sum::<u32>() % 3 {

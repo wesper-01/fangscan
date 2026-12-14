@@ -141,7 +141,7 @@ fn comes_signed(q: &Question) -> bool {
     let Some(file) = fs::read(path).ok().filter(|_| path.is_absolute()) else { return false };
     // The name is only a claim, so the file has to say the same as the code.
     let plain = |t: &str| t.trim_start_matches('\u{feff}').split_whitespace().collect::<String>();
-    plain(&crate::decode(&file)) == plain(&letters(&q.code)) && program::signed_script(path, &file)
+    plain(&crate::decode(&file)) == plain(&letters(&q.code)) && program::script_signature(path, &file).trusted()
 }
 
 /// Writes down that something was stopped, for the app: when, a fingerprint to allow it by, and why. Never the code.

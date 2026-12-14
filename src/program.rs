@@ -72,6 +72,8 @@ pub struct Seen {
     /// Text that was hidden, for the web addresses in it.
     pub texts: Vec<String>,
     pub read: u64,
+    /// What could not be checked, such as a signature Windows could not verify.
+    pub unchecked: Vec<String>,
 }
 
 impl Seen {
@@ -101,30 +103,66 @@ pub fn examine(path: &Path) -> Seen {
     if starts_from_firmware(&data) {
         return seen;
     }
-    match signature(path, &file, has_certificate(&data)) {
-        // Whoever signed it can be held to account; looking for telltale words would only flag honest tools.
-        Signature::Trusted => return seen,
-        Signature::Tampered => seen.add(4, "changed after it was signed", "T1553.002"),
-        Signature::Untrusted => seen.add(1, "signed by someone Windows doesn't trust", "T1553.002"),
-        Signature::None => seen.add(1, "not signed", ""),
-    }
+    let signed = signature(path, &file, has_certificate(&data));
+    signed.judge(&mut seen);
     let whole = file.by_ref().take(MAX_READ).read_to_end(&mut data).is_ok();
     seen.read = data.len() as u64;
     if !whole {
+        seen.unchecked.push("could not be read to the end".into());
         return seen;
     }
-    for section in sections(&data) {
+    if file.metadata().is_ok_and(|m| m.len() > MAX_READ) {
+        seen.unchecked.push(format!("only partly checked: programs are searched up to {} MB", MAX_READ >> 20));
+    }
+    let padded = padded(&mut file);
+    inspect(&data, &signed, padded, &mut seen);
+    seen
+}
+
+/// A program held in memory, as unpacked from an archive. Without a certificate there is nothing for Windows to
+/// verify (its catalogs list installed files only), so it never has to be written to disk, where an antivirus would
+/// see it too. None: it carries a certificate, and has to be checked as a file with `examine`.
+pub fn examine_unsigned(data: &[u8]) -> Option<Seen> {
+    if has_certificate(data) {
+        return None;
+    }
+    let data = &data[..data.len().min(MAX_READ as usize)];
+    let mut seen = Seen { read: data.len() as u64, ..Seen::default() };
+    if super::is_program(data) && data.starts_with(b"MZ") && !starts_from_firmware(data) {
+        Signature::None.judge(&mut seen);
+        inspect(data, &Signature::None, false, &mut seen);
+    }
+    Some(seen)
+}
+
+/// The checks on a program's contents, once its signature is known.
+fn inspect(data: &[u8], signed: &Signature, padded: bool, seen: &mut Seen) {
+    for section in sections(data) {
         let packer = PACKERS.iter().any(|p| section.name.eq_ignore_ascii_case(p));
         if packer || section.runs && section.body.len() > 4096 && super::entropy(section.body) > 7.2 {
             seen.add(2, PACKED, "T1027.002");
         }
     }
-    if padded(&mut file) {
+    if padded {
         seen.add(2, "blown up with empty space to dodge scanners", "T1027.001");
     }
-    contents(&data, "", 0, &mut seen);
-    seen
+    contents(data, "", 0, seen);
+    if signed.trusted() {
+        discount(&mut seen.reasons);
+    }
 }
+
+/// A trusted signature is one signal, not a verdict. Weak and common signs (weight 3 or less: packing, an API
+/// combination, WScript.Shell in an admin script) don't count, as honest signed tools are full of them. Strong ones
+/// (weight 4 and up: ransom notes, password theft, switching off Defender) count in full, because certificates get
+/// stolen. Nothing is removed: every finding stays in the report, marked.
+pub fn discount(reasons: &mut [Reason]) {
+    for reason in reasons.iter_mut().filter(|r| (1..=3).contains(&r.0)) {
+        reason.0 = 0;
+        reason.1.push_str(TRUSTED_WEAK);
+    }
+}
+pub const TRUSTED_WEAK: &str = " (not counted: weak sign, and the publisher is trusted)";
 
 /// Looks for telltale words in a program, then for anything it keeps encrypted, and in there again.
 /// `label` is "[decoded] " for a program that was itself hidden.
@@ -227,12 +265,12 @@ fn encoded_text(data: &[u8]) -> String {
     text
 }
 
-/// Whether Windows trusts the signature on a script: in the file, or in a catalog for those that come with Windows.
-pub fn signed_script(path: &Path, text: &[u8]) -> bool {
+/// The signature on a script: in the file, or in a catalog for those that come with Windows.
+pub fn script_signature(path: &Path, text: &[u8]) -> Signature {
     let wide = text.starts_with(&[0xff, 0xfe]);
     let plain: Vec<u8> = if wide { text.iter().copied().step_by(2).collect() } else { Vec::new() };
     let embedded = find_all(if wide { &plain } else { text }, &["begin signature block"])[0].is_some();
-    fs::File::open(path).is_ok_and(|file| signature(path, &file, embedded) == Signature::Trusted)
+    fs::File::open(path).map_or(Signature::Unknown(0), |file| signature(path, &file, embedded))
 }
 
 // ---------- inside the file ----------
@@ -336,12 +374,71 @@ pub fn read_hashes(list: &str) -> HashSet<[u8; 32]> {
 
 // ---------- signatures ----------
 
+/// What Windows says about a signature. Checked offline: revocation is looked up in Windows' cache only, so a
+/// certificate revoked after the cache was filled still passes as trusted.
 #[derive(Debug, PartialEq)]
 pub enum Signature {
+    /// Windows trusts it, and its cached revocation data says it is not revoked.
     Trusted,
+    /// Windows trusts it, but there was no cached revocation data to check it against.
+    TrustedUnchecked,
+    Revoked,
+    Expired,
+    /// Signed, but by a certificate Windows does not trust (unknown root, distrusted, wrong use).
     Untrusted,
+    /// Changed after it was signed.
     Tampered,
     None,
+    /// Windows could not verify it for another reason: the error code.
+    Unknown(u32),
+}
+
+impl Signature {
+    pub fn trusted(&self) -> bool {
+        matches!(self, Signature::Trusted | Signature::TrustedUnchecked)
+    }
+
+    /// Adds what the signature says to the findings. A trusted one adds nothing to the score.
+    pub fn judge(&self, seen: &mut Seen) {
+        match self {
+            Signature::Trusted => seen.add(0, "signed by a publisher Windows trusts (checked offline)", ""),
+            Signature::TrustedUnchecked => seen.add(0, "signed by a publisher Windows trusts (revocation could not be checked offline)", ""),
+            Signature::Revoked => seen.add(4, "signed with a certificate that was revoked", "T1553.002"),
+            Signature::Expired => seen.add(1, "signed with a certificate that has expired", "T1553.002"),
+            Signature::Tampered => seen.add(4, "changed after it was signed", "T1553.002"),
+            Signature::Untrusted => seen.add(1, "signed by someone Windows doesn't trust", "T1553.002"),
+            Signature::None => seen.add(1, "not signed", ""),
+            Signature::Unknown(code) => {
+                seen.add(0, &format!("signature could not be verified (error 0x{code:08X})"), "");
+                seen.unchecked.push(format!("its signature could not be verified (error 0x{code:08X})"));
+            }
+        }
+    }
+}
+
+/// What a WinVerifyTrust result means. `unchecked` asks again without revocation checks, when those were what failed.
+fn meaning(code: u32, unchecked: impl FnOnce() -> u32) -> Signature {
+    match code {
+        // CERT_E_REVOCATION_FAILURE, CRYPT_E_NO_REVOCATION_CHECK, CRYPT_E_REVOCATION_OFFLINE: only the cache was asked.
+        0x800B_010E | 0x8009_2012 | 0x8009_2013 => match unchecked() {
+            0 => Signature::TrustedUnchecked,
+            other => plain_meaning(other),
+        },
+        other => plain_meaning(other),
+    }
+}
+
+fn plain_meaning(code: u32) -> Signature {
+    match code {
+        0 => Signature::Trusted,
+        0x8009_2010 => Signature::Revoked, // CRYPT_E_REVOKED
+        0x800B_0101 => Signature::Expired, // CERT_E_EXPIRED
+        0x8009_6010 => Signature::Tampered, // TRUST_E_BAD_DIGEST
+        0x800B_0100 | 0x800B_0003 | 0x800B_0001 => Signature::None, // no signature, unknown form, unknown provider
+        // Untrusted root, explicit distrust, subject not trusted, chaining, wrong usage, basic constraints, untrusted test root.
+        0x800B_0109 | 0x800B_0111 | 0x800B_0004 | 0x800B_010A | 0x800B_0110 | 0x8009_6019 | 0x800B_010D => Signature::Untrusted,
+        other => Signature::Unknown(other),
+    }
 }
 
 /// Asks Windows about the signature in the file or, for Windows' own files, in its signed catalogs. Stays offline.
@@ -349,34 +446,31 @@ pub fn signature(path: &Path, file: &fs::File, embedded: bool) -> Signature {
     let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     if embedded {
         let info = FileInfo { size: size_of::<FileInfo>() as u32, path: name.as_ptr(), file: null_mut(), subject: null() };
-        // SAFETY: FileInfo is what choice 1 (a file) takes, and it outlives the call.
-        return match unsafe { verify(1, (&raw const info).cast()) } {
-            0 => Signature::Trusted,
-            0x8009_6010 => Signature::Tampered, // TRUST_E_BAD_DIGEST
-            0x800B_0100 | 0x800B_0003 | 0x800B_0001 => Signature::None,
-            _ => Signature::Untrusted,
-        };
+        // SAFETY: FileInfo is what choice 1 (a file) takes, and it outlives both calls.
+        let ask = |revocation| unsafe { verify(1, (&raw const info).cast(), revocation) };
+        return meaning(ask(true), || ask(false));
     }
     for algorithm in ["SHA256", "SHA1"] {
         let algorithm: Vec<u16> = algorithm.encode_utf16().chain([0]).collect();
         // SAFETY: `name` and `algorithm` end with a zero and the handle stays open for the call.
-        if unsafe { in_catalog(&name, file.as_raw_handle(), &algorithm) } {
-            return Signature::Trusted;
+        if let Some(code) = unsafe { in_catalog(&name, file.as_raw_handle(), &algorithm) } {
+            return code;
         }
     }
     Signature::None
 }
 
+/// What the catalog that lists the file says about it, or None if no catalog does.
 /// SAFETY: `name` and `algorithm` must be zero-terminated and `file` an open file.
-unsafe fn in_catalog(name: &[u16], file: *mut c_void, algorithm: &[u16]) -> bool {
+unsafe fn in_catalog(name: &[u16], file: *mut c_void, algorithm: &[u16]) -> Option<Signature> {
     unsafe {
         let mut admin = null_mut();
         if CryptCATAdminAcquireContext2(&mut admin, null(), algorithm.as_ptr(), null(), 0) == 0 {
-            return false;
+            return None;
         }
         let mut hash = [0u8; 64];
         let mut size = hash.len() as u32;
-        let mut trusted = false;
+        let mut said = None;
         if CryptCATAdminCalcHashFromFileHandle2(admin, file, &mut size, hash.as_mut_ptr(), 0) != 0 {
             let catalog = CryptCATAdminEnumCatalogFromHash(admin, hash.as_ptr(), size, 0, null_mut());
             if !catalog.is_null() {
@@ -396,30 +490,33 @@ unsafe fn in_catalog(name: &[u16], file: *mut c_void, algorithm: &[u16]) -> bool
                         context: null(),
                         admin,
                     };
-                    trusted = verify(2, (&raw const info).cast()) == 0;
+                    let ask = |revocation| verify(2, (&raw const info).cast(), revocation);
+                    said = Some(meaning(ask(true), || ask(false)));
                 }
                 CryptCATAdminReleaseCatalogContext(admin, catalog, 0);
             }
         }
         CryptCATAdminReleaseContext(admin, 0);
-        trusted
+        said
     }
 }
 
 /// SAFETY: `info` must point to a FileInfo (choice 1) or a CatalogInfo (choice 2).
-unsafe fn verify(choice: u32, info: *const c_void) -> u32 {
+/// `revocation`: also check the whole chain for revocation, from Windows' cache only (nothing is downloaded).
+unsafe fn verify(choice: u32, info: *const c_void, revocation: bool) -> u32 {
     let mut data = TrustData {
         size: size_of::<TrustData>() as u32,
         policy: null(),
         sip: null(),
         ui: 2, // none
-        revocation: 0,
+        revocation: u32::from(revocation), // WTD_REVOKE_WHOLECHAIN, or none
         choice,
         info,
         action: 1, // verify
         state: null_mut(),
         url: null(),
-        flags: 0x1010, // no revocation checks, no downloads
+        // WTD_CACHE_ONLY_URL_RETRIEVAL: never goes online. Then either WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT or none.
+        flags: 0x1000 | if revocation { 0x80 } else { 0x10 },
         context: 0,
         settings: null(),
     };
@@ -505,10 +602,14 @@ mod tests {
             let data = fs::read(path).unwrap();
             signature(path, &fs::File::open(path).unwrap(), has_certificate(&data))
         };
-        assert_eq!(check(Path::new(r"C:\Windows\System32\notepad.exe")), Signature::Trusted, "signed in a catalog");
+        assert!(check(Path::new(r"C:\Windows\System32\notepad.exe")).trusted(), "signed in a catalog");
         // The JDK the project is built with carries its own signature.
         let java = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|d| d.join("java.exe")).find(|p| p.exists()).unwrap();
-        assert_eq!(check(&java), Signature::Trusted, "signed in the file");
+        assert!(check(&java).trusted(), "signed in the file");
+        // Trusted is a signal, not a free pass: the checks still ran, and the signature counts for nothing in the score.
+        let seen = examine(&java);
+        assert!(seen.reasons.iter().any(|r| r.0 == 0 && r.1.starts_with("signed by a publisher Windows trusts")), "{:?}", seen.reasons);
+        assert!(seen.read > 4096, "the whole program was read");
 
         let dir = std::env::temp_dir().join(format!("fangscan-signed-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -526,6 +627,44 @@ mod tests {
         fs::write(&changed, &data).unwrap();
         assert_eq!(check(&changed), Signature::None, "no catalog knows it any more");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unsigned_programs_are_checked_in_memory_and_signed_ones_need_the_file() {
+        let mut pe = vec![0u8; 0x200];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c] = 0x40;
+        pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+        pe.extend_from_slice(b"..vssadmin delete shadows /all..");
+        let seen = examine_unsigned(&pe).expect("no certificate, so no file is needed");
+        assert!(seen.reasons.iter().any(|r| r.1 == "not signed"), "{:?}", seen.reasons);
+        assert!(seen.reasons.iter().any(|r| r.0 == 5), "{:?}", seen.reasons);
+        let java = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|d| d.join("java.exe")).find(|p| p.exists()).unwrap();
+        assert!(examine_unsigned(&fs::read(java).unwrap()).is_none(), "a signed program must be verified as a file");
+    }
+
+    #[test]
+    fn signature_results_mean_what_windows_says() {
+        assert_eq!(meaning(0, || unreachable!()), Signature::Trusted);
+        assert_eq!(meaning(0x8009_2013, || 0), Signature::TrustedUnchecked, "offline: no cached revocation data");
+        assert_eq!(meaning(0x800B_010E, || 0x800B_0109), Signature::Untrusted, "revocation unknown, and the root untrusted");
+        assert_eq!(meaning(0x8009_2010, || 0), Signature::Revoked);
+        assert_eq!(meaning(0x800B_0101, || 0), Signature::Expired);
+        assert_eq!(meaning(0x8009_6010, || 0), Signature::Tampered);
+        assert_eq!(meaning(0x800B_0100, || 0), Signature::None);
+        assert_eq!(meaning(0x8000_4005, || 0), Signature::Unknown(0x8000_4005), "anything else is not guessed at");
+        let mut seen = Seen::default();
+        Signature::Unknown(5).judge(&mut seen);
+        assert_eq!(seen.unchecked.len(), 1, "an unverifiable signature is reported as not checked");
+    }
+
+    #[test]
+    fn a_trusted_signature_cancels_weak_signs_and_keeps_strong_ones() {
+        let mut reasons: Vec<Reason> = vec![(3, "puts code into other programs".into(), "T1055"), (5, "contains a ransom note".into(), "T1486"), (2, "packed".into(), ""), (0, "signed".into(), "")];
+        discount(&mut reasons);
+        let weights: Vec<u32> = reasons.iter().map(|r| r.0).collect();
+        assert_eq!(weights, [0, 5, 0, 0]);
+        assert!(reasons[0].1.ends_with(TRUSTED_WEAK) && !reasons[1].1.ends_with(TRUSTED_WEAK), "{reasons:?}");
     }
 
     #[test]
