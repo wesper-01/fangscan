@@ -4,6 +4,8 @@ fangscan watches your Downloads and Desktop folders and checks every new file fo
 
 It's a second opinion, not an antivirus: keep Microsoft Defender on.
 
+> **Status:** test version, built by one person, not audited and not code-signed. The repository has no licence yet, so it is not open source: see [docs/LICENSING.md](docs/LICENSING.md). How it works, what it can't do and how it is tested: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md), [docs/LIMITATIONS.md](docs/LIMITATIONS.md), [docs/TESTING.md](docs/TESTING.md).
+
 fangscan is built to be your **second check**. Upload a file to VirusTotal (free) first; its engines look mostly for malware they already know. fangscan looks differently: it runs risky scripts in a sandbox and decodes hidden content. When it flags a file you can look it up on VirusTotal in one click, straight from the app. It opens content hidden with a findable key (XOR, base64, gzip, AES when the key is in the file); it cannot break real encryption whose key it does not have.
 
 ## Install
@@ -25,6 +27,7 @@ The window uses the browser you already have: Edge, Chrome, Brave or Vivaldi as 
 - The meter shows the most serious file still waiting for your decision. For each one you can **Quarantine** it, which you can undo, or say **I trust this file**.
 - Closing the window keeps fangscan watching. The icon turns red while a file needs you, and gray while watching is paused. Right-click it to scan, pause or quit.
 - fangscan warns you; it can't stop a program you start. Turn on **Lock away dangerous files for me** to have new ones quarantined as soon as they are found.
+- A file fangscan could not fully check, such as a damaged archive, a file it couldn't read or a script whose sandbox run timed out, is never called clean. The command line and the HTML report list these under "not fully checked".
 
 ## Settings and your own lists
 
@@ -50,13 +53,13 @@ Plenty of malware checks whether it's being analysed and does nothing if so. fan
 
 1. A suspicious script runs twice in the sandbox, on a machine that looks like an analysis VM and on one that looks like a real PC. Long sleeps are skipped, and the clock is moved to match.
 2. If it only misbehaves on the "real PC", it's evasive.
-3. Eleven more runs then each add one sandbox sign to the real PC: VM hardware, one CPU core, little memory, a small disk, a small screen, a sandbox-style name, a computer that just started, VM or analysis programs, a robot-driven browser, nobody moving the mouse, a sleep that ends early. When one of them makes the script stop, the report names it under "Plays dead when it sees".
+3. Eleven more runs then each add one sandbox sign to the real PC (in scans of more than 2,000 files this step is skipped; scan the file alone to see it): VM hardware, one CPU core, little memory, a small disk, a small screen, a sandbox-style name, a computer that just started, VM or analysis programs, a robot-driven browser, nobody moving the mouse, a sleep that ends early. When one of them makes the script stop, the report names it under "Plays dead when it sees".
 
 Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes a few seconds per script, so scripts over 512 KB are left out and can hide in their size, and scans of more than 2,000 files only do it for scripts with a clear warning sign.
 
 The sandbox holds no real data, so private data is just its own name. When a script sends `document.cookie` or all of `process.env` to a website, that name shows up in the request, and the report says what was sent where.
 
-The report also shows the attack step by step, the MITRE ATT&CK techniques it uses, and the web addresses in the script, made unclickable. Every run gets its own Java process with no access to your files, the network or other programs, so a script that hangs or crashes one run can't hide from the others.
+The report also shows the attack step by step, the MITRE ATT&CK techniques it uses, and the web addresses in the script, made unclickable. Every run gets its own Java process, so a script that hangs or crashes one run can't hide from the others. The script is interpreted by Rhino with no access to Java; behind that, Java's security manager refuses files, network and programs, and a Windows job object stops the process from starting any other program and caps its memory. The process still runs as your Windows account: it is not an AppContainer or a low-integrity process, so a flaw in both Java walls would have your rights. Windows APIs the script calls (`WScript.Shell`, `fetch`, `fs`) are simulated, not real: they record what the script asked for. See [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
 PowerShell, VBScript and batch files aren't run. fangscan works out what they're hiding instead: joined or reversed strings, character codes, base64, gzip and simple keys, layer by layer. What it finds is marked `[decoded]` in the report.
 
@@ -64,7 +67,7 @@ Office documents and PDF files are read, not opened. In Office files fangscan lo
 
 Programs aren't run either. fangscan knows one by its contents, so an `.exe` renamed to `.dat` or `.pdf` is checked too:
 
-- Windows checks the signature, without going online. A program signed by someone Windows trusts isn't searched any further. One that was changed after signing is flagged.
+- Windows checks the signature, without going online, so a certificate revoked since Windows last fetched the list still passes. A valid signature is one sign among others, never a pass: a program signed by someone Windows trusts is still searched, its weak signs don't count, and strong ones still do. One that was changed after signing, or whose certificate is revoked, is flagged. Unsigned programs are checked in memory; signed ones need a short copy on disk for Windows to check them.
 - Other programs are searched for signs of packing and for telltale combinations, such as reading Chrome's saved passwords and sending data to a Discord webhook.
 - What a program keeps encrypted is opened where possible: words hidden with a one-byte key, whole programs hidden with a repeating key of up to 32 bytes, and base64, gzip or AES data whose key is in the program as well. Whatever comes out is checked the same way.
 - If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
@@ -77,7 +80,7 @@ Archives split into several files are read as one, whichever part you pick, as l
 
 All of this is done by fangscan itself, in memory. Only for RAR files in the older RAR 4 format does Windows' own `tar.exe` do the unpacking, from a cleaned copy in your temporary folder.
 
-Most files in an archive are checked in memory. Programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and fangscan reports the file as blocked.
+Most files in an archive are checked in memory. Signed programs and some scripts are unpacked for a moment to your temporary folder, under a number instead of their name, and deleted right after. If Microsoft Defender objects to one, it may show its own alert, and the report says that your antivirus, not fangscan, blocked it.
 
 ### The PowerShell shield
 
@@ -93,7 +96,7 @@ When it's on, Windows shows every piece of PowerShell code to fangscan right bef
 
 In JavaScript, where harmless libraries are full of odd-looking words, a suspicious word counts as a mention until the sandbox sees the script actually do it. A small script that names such tools and can't be run is marked as suspicious, since nobody saw what it does.
 
-A script with a signature Windows trusts, such as the ones that come with Windows and Office, is cleared, unless its name is a disguise or it is on one of your lists. Changing one letter breaks the signature. Inside a ZIP, signatures on scripts aren't checked.
+A script with a signature Windows trusts, such as the ones that come with Windows and Office, has its weak signs excused; strong ones, a disguised name and your lists still count. Changing one letter breaks the signature. Inside a ZIP, signatures on scripts aren't checked.
 
 ## Uninstall
 
@@ -105,6 +108,7 @@ An unzipped copy isn't listed there. In **Settings**, turn off **Stop dangerous 
 
 - It uses rules, not a virus signature database: it can flag safe installer scripts and unsigned tools and it can miss malware.
 - It opens `.zip`, `.rar`, `.7z` files, disc images, virtual disks and CABs, but not ZIP files packed with PPMd or other very rare methods, files that NTFS itself compressed or encrypted, or virtual disks that only hold the changes to another one. Files over 64 MB inside a ZIP or RAR, anything past the first 512 MB, and 7z files that unpack to more than 256 MB in one go only get name checks. If a part of a split archive is missing, files that reach into it aren't checked. Macros and PDF scripts are read but not run. Locks of Office 97 to 2003 (`.doc`, `.xls`, `.ppt`) can't be opened, but they don't cover macros, except in `.ppt`. Locked RAR 4 files were only tested with contents that aren't compressed, as today's WinRAR can't make them.
+- Scripts are read up to 16 MB and programs searched up to 32 MB; anything longer is reported as only partly checked.
 - Only JavaScript runs in the sandbox. PowerShell, VBScript and batch files are decoded but not run, so a script that builds its words while running can still hide them. Programs are searched, not run. Ones that are packed, or encrypted with a key that isn't in the file, hide most of what they do, and malware signed with a stolen certificate passes.
 
 ## Command line
@@ -114,15 +118,15 @@ Fangscan\scanner\fangscan.exe [--html report.html] <file-or-folder>...
 Fangscan\scanner\fangscan.exe --quarantine <file>... | --allow <file>... | --restore <id>... | --list-quarantine
 ```
 
-Exit code 0 means nothing was flagged, 1 means something was, 2 means an error.
+Exit code 0 means everything was checked and nothing was flagged, 1 means something was flagged, 3 means nothing was flagged but some files could not be fully checked, 2 means an error.
 
 ## Building
 
-Needs Rust and JDK 17 on `PATH`. The bundled Java is made from that JDK, and the sandbox's second wall, Java's security manager, needs Java 17: newer JDKs refuse it, and the sandbox then relies on Rhino's lockdown alone.
+Needs Rust and JDK 17 on `PATH`. The bundled Java is made from that JDK, and the sandbox's second wall, Java's security manager, needs Java 17 to 23: Java 24 removed it, and the sandbox then refuses to run scripts and reports them as not fully checked.
 
 ```powershell
 .\package.ps1          # builds the installer, the ZIP and the website in dist
-cargo test --release   # scanner, sandbox and app tests
+cargo test             # scanner, sandbox, app, synthetic and harness tests (see docs/TESTING.md)
 .\tests\app\run.ps1    # the running app, end to end (needs Node)
 .\tests\setup\run.ps1  # installs, updates and removes it (run package.ps1 first)
 ```
@@ -157,7 +161,7 @@ The folder a sample sits in is the verdict it must get:
 
 The attack samples try to break out of the sandbox, flood its log, forge log lines, hang it, exhaust its memory, break its hooks, unmask it as a fake Windows, hide code in comments, and avoid being sandboxed at all. They all carry the same harmless payload behind a VM check, so seeing through one proves that attack failed. The harness also fails if a sample manages to write a file outside the sandbox.
 
-Only `harness/clean/` is in the repository. The fake malware is harmless, but GitHub and antivirus tools may object to it, so it is kept on the developer's PC. Without it the harness says it was skipped.
+Only `harness/clean/` is in the repository. `tests/synthetic.rs` builds its own harmless samples at test time, so it runs from a fresh clone. The fake malware is harmless, but GitHub and antivirus tools may object to it, so it is kept on the developer's PC. Without it the harness says it was skipped.
 
 To add a sample:
 
