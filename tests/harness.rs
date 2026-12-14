@@ -115,7 +115,8 @@ fn main() {
 
 fn fangscan(args: &[&OsStr]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_fangscan")).args(args).output().expect("can't run fangscan");
-    assert!(out.status.code().is_some_and(|c| c < 2), "fangscan failed: {}", String::from_utf8_lossy(&out.stderr));
+    // 0 clean, 1 flagged, 3 some files not fully checked: all are answers. 2 is an error.
+    assert!(out.status.code().is_some_and(|c| c != 2 && c >= 0), "fangscan failed: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
