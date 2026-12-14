@@ -191,7 +191,8 @@ pub fn contents(data: &[u8], label: &str, depth: usize, seen: &mut Seen) {
         for i in at {
             let size = words[i].len();
             let line = |step: usize, (from, key): (usize, u8)| {
-                let text: Vec<u8> = data[from.saturating_sub(40 * step)..].iter().take((size + 120) * step).map(|b| b ^ key).filter(|&b| step == 1 || b != 0).collect();
+                let text: Vec<u8> =
+                    data[from.saturating_sub(40 * step)..].iter().take((size + 120) * step).map(|b| b ^ key).filter(|&b| step == 1 || b != 0).collect();
                 let at = find_all(&text, &[words[i]])[0];
                 format!("decoded: {}", at.map_or(words[i].into(), |at| around(&text, at, size)))
             };
@@ -240,7 +241,10 @@ fn encoded_text(data: &[u8]) -> String {
     const MOST: usize = 4 << 20;
     let mut text = String::new();
     // Names the program calls by stand in the open, and tell which kinds of wrapping to expect.
-    for (word, at) in ["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"].iter().zip(find_all(data, &["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"])) {
+    for (word, at) in ["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"]
+        .iter()
+        .zip(find_all(data, &["rijndael", "aesmanaged", "aescryptoservice", "deflatestream"]))
+    {
         if at.is_some() {
             text += &format!("# {} {word}\n", if word.starts_with("aes") { "aes" } else { "" });
         }
@@ -431,9 +435,9 @@ fn meaning(code: u32, unchecked: impl FnOnce() -> u32) -> Signature {
 fn plain_meaning(code: u32) -> Signature {
     match code {
         0 => Signature::Trusted,
-        0x8009_2010 => Signature::Revoked, // CRYPT_E_REVOKED
-        0x800B_0101 => Signature::Expired, // CERT_E_EXPIRED
-        0x8009_6010 => Signature::Tampered, // TRUST_E_BAD_DIGEST
+        0x8009_2010 => Signature::Revoked,                          // CRYPT_E_REVOKED
+        0x800B_0101 => Signature::Expired,                          // CERT_E_EXPIRED
+        0x8009_6010 => Signature::Tampered,                         // TRUST_E_BAD_DIGEST
         0x800B_0100 | 0x800B_0003 | 0x800B_0001 => Signature::None, // no signature, unknown form, unknown provider
         // Untrusted root, explicit distrust, subject not trusted, chaining, wrong usage, basic constraints, untrusted test root.
         0x800B_0109 | 0x800B_0111 | 0x800B_0004 | 0x800B_010A | 0x800B_0110 | 0x8009_6019 | 0x800B_010D => Signature::Untrusted,
@@ -508,7 +512,7 @@ unsafe fn verify(choice: u32, info: *const c_void, revocation: bool) -> u32 {
         size: size_of::<TrustData>() as u32,
         policy: null(),
         sip: null(),
-        ui: 2, // none
+        ui: 2,                             // none
         revocation: u32::from(revocation), // WTD_REVOKE_WHOLECHAIN, or none
         choice,
         info,
@@ -660,7 +664,12 @@ mod tests {
 
     #[test]
     fn a_trusted_signature_cancels_weak_signs_and_keeps_strong_ones() {
-        let mut reasons: Vec<Reason> = vec![(3, "puts code into other programs".into(), "T1055"), (5, "contains a ransom note".into(), "T1486"), (2, "packed".into(), ""), (0, "signed".into(), "")];
+        let mut reasons: Vec<Reason> = vec![
+            (3, "puts code into other programs".into(), "T1055"),
+            (5, "contains a ransom note".into(), "T1486"),
+            (2, "packed".into(), ""),
+            (0, "signed".into(), ""),
+        ];
         discount(&mut reasons);
         let weights: Vec<u32> = reasons.iter().map(|r| r.0).collect();
         assert_eq!(weights, [0, 5, 0, 0]);

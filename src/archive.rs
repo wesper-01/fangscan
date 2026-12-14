@@ -117,7 +117,18 @@ pub fn kind(file: &mut Source) -> Kind {
 
 /// A name for display: no control characters, `\` between folders, not longer than 300 letters.
 pub fn clean(name: &str) -> String {
-    name.chars().take(300).map(|c| if c.is_control() { '?' } else if c == '/' { '\\' } else { c }).collect()
+    name.chars()
+        .take(300)
+        .map(|c| {
+            if c.is_control() {
+                '?'
+            } else if c == '/' {
+                '\\'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -377,7 +388,8 @@ mod tests {
     fn finds_all_parts_of_a_split_archive() {
         let dir = std::env::temp_dir().join(format!("fangscan-parts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let sets: [&[&str]; 4] = [&["a.7z.001", "a.7z.002"], &["B.part1.rar", "B.part2.rar", "B.part3.rar"], &["c.rar", "c.r00", "c.r01"], &["d.z01", "d.z02", "d.zip"]];
+        let sets: [&[&str]; 4] =
+            [&["a.7z.001", "a.7z.002"], &["B.part1.rar", "B.part2.rar", "B.part3.rar"], &["c.rar", "c.r00", "c.r01"], &["d.z01", "d.z02", "d.zip"]];
         for name in sets.iter().flat_map(|s| *s).chain(&["B.part5.rar", "e.zip"]) {
             std::fs::write(dir.join(name), name).unwrap();
         }

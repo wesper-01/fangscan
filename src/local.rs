@@ -175,10 +175,8 @@ pub fn quarantine(home: &Path, path: &Path) -> io::Result<String> {
 /// Every file in quarantine: (id, where it came from), oldest first.
 pub fn quarantined(home: &Path) -> Vec<(String, String)> {
     let Ok(entries) = fs::read_dir(home.join("quarantine")) else { return Vec::new() };
-    let mut all: Vec<(String, String)> = entries
-        .flatten()
-        .filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(".txt")?.to_string(), fs::read_to_string(e.path()).ok()?)))
-        .collect();
+    let mut all: Vec<(String, String)> =
+        entries.flatten().filter_map(|e| Some((e.file_name().to_str()?.strip_suffix(".txt")?.to_string(), fs::read_to_string(e.path()).ok()?))).collect();
     all.sort();
     all
 }

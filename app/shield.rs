@@ -112,7 +112,8 @@ fn clean_up(keep: Option<&Path>) {
 /// Asks Windows for permission, makes the change and waits for it. The error is for the user.
 pub fn ask(on: bool, scanner: &Path) -> Result<(), String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (verb, program, values) = (wide("runas"), wide(&program.to_string_lossy()), wide(&format!("--shield {} \"{}\"", if on { "on" } else { "off" }, scanner.display())));
+    let (verb, program, values) =
+        (wide("runas"), wide(&program.to_string_lossy()), wide(&format!("--shield {} \"{}\"", if on { "on" } else { "off" }, scanner.display())));
     let mut e = Execute {
         size: size_of::<Execute>() as u32,
         mask: 0x40, // keep the process, to wait for it
@@ -133,7 +134,11 @@ pub fn ask(on: bool, scanner: &Path) -> Result<(), String> {
     // SAFETY: the texts end with a zero and outlive the call; the process handle is checked and closed.
     let code = unsafe {
         if ShellExecuteExW(&mut e) == 0 {
-            return Err(if GetLastError() == 1223 { "Windows didn't get your permission, so nothing has changed".into() } else { "Windows couldn't ask for permission".into() });
+            return Err(if GetLastError() == 1223 {
+                "Windows didn't get your permission, so nothing has changed".into()
+            } else {
+                "Windows couldn't ask for permission".into()
+            });
         }
         if e.process.is_null() {
             return Err("Windows didn't say how it went".into());

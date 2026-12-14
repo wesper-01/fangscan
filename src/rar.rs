@@ -282,7 +282,11 @@ impl Archive {
         let mut at = from + OLD.len() as u64;
         let (mut secret, mut known) = (false, None);
         while at + 7 <= to && self.items.len() < MAX_FILES {
-            let (header, next) = if secret { old_locked_header(source, at, password.ok_or(Fault::Locked)?, &mut known).ok_or(Fault::Locked)? } else { old_plain_header(source, at).ok_or(Fault::Broken)? };
+            let (header, next) = if secret {
+                old_locked_header(source, at, password.ok_or(Fault::Locked)?, &mut known).ok_or(Fault::Locked)?
+            } else {
+                old_plain_header(source, at).ok_or(Fault::Broken)?
+            };
             let flags = u16::from_le_bytes([header[3], header[4]]);
             let long = |at: usize| header.get(at..at + 4).map_or(0, |b| u64::from(u32::from_le_bytes(b.try_into().unwrap())));
             let mut data = if flags & 0x8000 != 0 { long(7) } else { 0 };

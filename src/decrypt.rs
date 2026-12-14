@@ -61,16 +61,24 @@ pub fn zip_aes(password: &[u8], strength: u8, data: &[u8]) -> Option<Vec<u8>> {
     let mut secret = vec![0u8; size * 2 + 2];
     // SAFETY: every pointer comes with its length.
     let status = unsafe {
-        BCryptDeriveKeyPBKDF2(HMAC_SHA1, password.as_ptr(), password.len() as u32, data.as_ptr(), salt as u32, 1000, secret.as_mut_ptr(), secret.len() as u32, 0)
+        BCryptDeriveKeyPBKDF2(
+            HMAC_SHA1,
+            password.as_ptr(),
+            password.len() as u32,
+            data.as_ptr(),
+            salt as u32,
+            1000,
+            secret.as_mut_ptr(),
+            secret.len() as u32,
+            0,
+        )
     };
     if status != 0 || secret[size * 2..] != data[salt..salt + 2] {
         return None;
     }
     let mut seal = [0u8; 20];
     // SAFETY: as above.
-    let status = unsafe {
-        BCryptHash(HMAC_SHA1, secret[size..].as_ptr(), size as u32, body.as_ptr(), u32::try_from(body.len()).ok()?, seal.as_mut_ptr(), 20)
-    };
+    let status = unsafe { BCryptHash(HMAC_SHA1, secret[size..].as_ptr(), size as u32, body.as_ptr(), u32::try_from(body.len()).ok()?, seal.as_mut_ptr(), 20) };
     if status != 0 || seal[..10] != data[data.len() - 10..] {
         return None;
     }
@@ -93,7 +101,9 @@ pub fn seven_zip(password: &str, settings: &[u8], data: &[u8]) -> Option<Vec<u8>
     let (salt, start) = if first & 0xC0 == 0 { (&[][..], &[][..]) } else { (rest.get(1..1 + salt)?, rest.get(1 + salt..1 + salt + start)?) };
     let recipe = [&[first & 0x3f], salt].concat();
     let known = LAST.with_borrow(|l| l.as_ref().filter(|l| l.0 == password && l.1 == recipe).map(|l| l.2));
-    let key = if let Some(key) = known { key } else {
+    let key = if let Some(key) = known {
+        key
+    } else {
         let mut round = salt.to_vec();
         round.extend(password.encode_utf16().flat_map(u16::to_le_bytes));
         let key = if first & 0x3f == 0x3f {
@@ -336,10 +346,14 @@ pub fn hidden_words(data: &[u8], words: &[&str], step: usize) -> Vec<Option<(usi
             }
             let keys = [data[at] ^ word[0], data[at] ^ word[0].to_ascii_uppercase()];
             // A key of 0 is text in the open, and one of 0x20 just swaps upper and lower case.
-            found[i] = keys.into_iter().filter(|k| ![0, CASE].contains(k)).find(|k| {
-                word.iter().enumerate().all(|(n, w)| (data[at + n * step] ^ k).eq_ignore_ascii_case(w))
-                    && (step == 1 || (1..word.len()).all(|n| data[at + n * step - 1] == *k))
-            }).map(|k| (at, k));
+            found[i] = keys
+                .into_iter()
+                .filter(|k| ![0, CASE].contains(k))
+                .find(|k| {
+                    word.iter().enumerate().all(|(n, w)| (data[at + n * step] ^ k).eq_ignore_ascii_case(w))
+                        && (step == 1 || (1..word.len()).all(|n| data[at + n * step - 1] == *k))
+                })
+                .map(|k| (at, k));
         }
     }
     found
@@ -355,12 +369,52 @@ const AES_ECB: *const c_void = 0x1b1 as *const c_void;
 
 #[link(name = "bcrypt")]
 unsafe extern "system" {
-    fn BCryptGenerateSymmetricKey(algorithm: *const c_void, key: *mut *mut c_void, object: *mut u8, object_size: u32, secret: *const u8, secret_size: u32, flags: u32) -> i32;
-    fn BCryptDecrypt(key: *mut c_void, data: *const u8, size: u32, padding: *const c_void, start: *mut u8, start_size: u32, out: *mut u8, out_size: u32, written: *mut u32, flags: u32) -> i32;
-    fn BCryptEncrypt(key: *mut c_void, data: *const u8, size: u32, padding: *const c_void, start: *mut u8, start_size: u32, out: *mut u8, out_size: u32, written: *mut u32, flags: u32) -> i32;
+    fn BCryptGenerateSymmetricKey(
+        algorithm: *const c_void,
+        key: *mut *mut c_void,
+        object: *mut u8,
+        object_size: u32,
+        secret: *const u8,
+        secret_size: u32,
+        flags: u32,
+    ) -> i32;
+    fn BCryptDecrypt(
+        key: *mut c_void,
+        data: *const u8,
+        size: u32,
+        padding: *const c_void,
+        start: *mut u8,
+        start_size: u32,
+        out: *mut u8,
+        out_size: u32,
+        written: *mut u32,
+        flags: u32,
+    ) -> i32;
+    fn BCryptEncrypt(
+        key: *mut c_void,
+        data: *const u8,
+        size: u32,
+        padding: *const c_void,
+        start: *mut u8,
+        start_size: u32,
+        out: *mut u8,
+        out_size: u32,
+        written: *mut u32,
+        flags: u32,
+    ) -> i32;
     fn BCryptDestroyKey(key: *mut c_void) -> i32;
     fn BCryptHash(algorithm: *const c_void, key: *const u8, key_size: u32, data: *const u8, size: u32, hash: *mut u8, hash_size: u32) -> i32;
-    fn BCryptDeriveKeyPBKDF2(algorithm: *const c_void, password: *const u8, password_size: u32, salt: *const u8, salt_size: u32, rounds: u64, key: *mut u8, key_size: u32, flags: u32) -> i32;
+    fn BCryptDeriveKeyPBKDF2(
+        algorithm: *const c_void,
+        password: *const u8,
+        password_size: u32,
+        salt: *const u8,
+        salt_size: u32,
+        rounds: u64,
+        key: *mut u8,
+        key_size: u32,
+        flags: u32,
+    ) -> i32;
 }
 
 #[cfg(test)]

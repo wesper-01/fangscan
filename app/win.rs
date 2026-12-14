@@ -127,7 +127,7 @@ unsafe extern "system" fn on_message(window: Handle, message: u32, w: usize, l: 
         },
         WM_OPEN => tray.open(),
         WM_REFRESH => unsafe { show(window, false) },
-        0x10 | 0x2 => unsafe { PostQuitMessage(0) }, // close, destroy
+        0x10 | 0x2 => unsafe { PostQuitMessage(0) },                                        // close, destroy
         m if m != 0 && m == TASKBAR_CREATED.load(Relaxed) => unsafe { show(window, true) }, // Explorer restarted
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
@@ -178,7 +178,13 @@ unsafe fn popup(window: Handle, tray: &dyn Tray) {
     let chosen = unsafe {
         let menu = CreatePopupMenu();
         for (id, text) in tray.menu() {
-            let kind = if text.is_empty() { 0x800 } else if id == 0 { 0x2 } else { 0 }; // divider, greyed out
+            let kind = if text.is_empty() {
+                0x800
+            } else if id == 0 {
+                0x2
+            } else {
+                0
+            }; // divider, greyed out
             AppendMenuW(menu, kind, id as usize, wide(&text).as_ptr());
         }
         GetCursorPos(&mut at);
@@ -496,7 +502,20 @@ struct BrowseInfo {
 unsafe extern "system" {
     fn RegisterClassW(class: *const WndClass) -> u16;
     fn RegisterWindowMessageW(name: *const u16) -> u32;
-    fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Handle, menu: Handle, instance: Handle, data: Handle) -> Handle;
+    fn CreateWindowExW(
+        ex: u32,
+        class: *const u16,
+        title: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: Handle,
+        menu: Handle,
+        instance: Handle,
+        data: Handle,
+    ) -> Handle;
     fn DefWindowProcW(window: Handle, message: u32, w: usize, l: isize) -> isize;
     fn GetMessageW(message: *mut Msg, window: Handle, from: u32, to: u32) -> i32;
     fn DispatchMessageW(message: *const Msg) -> isize;
@@ -553,5 +572,14 @@ unsafe extern "system" {
     fn WaitForSingleObject(handle: Handle, time: u32) -> u32;
     fn SetDefaultDllDirectories(flags: u32) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
-    fn ReadDirectoryChangesW(folder: Handle, buffer: *mut c_void, size: u32, deep: i32, filter: u32, written: *mut u32, overlapped: *mut c_void, done: *mut c_void) -> i32;
+    fn ReadDirectoryChangesW(
+        folder: Handle,
+        buffer: *mut c_void,
+        size: u32,
+        deep: i32,
+        filter: u32,
+        written: *mut u32,
+        overlapped: *mut c_void,
+        done: *mut c_void,
+    ) -> i32;
 }

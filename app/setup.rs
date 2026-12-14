@@ -54,7 +54,9 @@ pub fn install(files: &[u8], quiet: bool) -> Result<bool, String> {
     let question = if update {
         format!("Replace the installed fangscan with version {VERSION}?\n\nYour settings, reports and quarantine stay as they are.")
     } else {
-        format!("Install fangscan {VERSION}?\n\nIt checks new files in Downloads and Desktop, and starts with Windows. You can change both in its Settings.\n\nTo remove it later, go to Windows Settings > Apps.")
+        format!(
+            "Install fangscan {VERSION}?\n\nIt checks new files in Downloads and Desktop, and starts with Windows. You can change both in its Settings.\n\nTo remove it later, go to Windows Settings > Apps."
+        )
     };
     if !quiet && !win::sure(&question, true) {
         return Ok(false);
@@ -111,7 +113,14 @@ pub fn install(files: &[u8], quiet: bool) -> Result<bool, String> {
 
 fn unpack(files: &[u8], to: &Path) -> Result<(), String> {
     let tar = folder("SystemRoot")?.join(r"System32\tar.exe");
-    let mut child = Command::new(tar).args(["-xzf", "-", "-C"]).arg(to).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(super::NO_WINDOW).spawn()
+    let mut child = Command::new(tar)
+        .args(["-xzf", "-", "-C"])
+        .arg(to)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(super::NO_WINDOW)
+        .spawn()
         .map_err(|_| "this needs Windows 10 version 1803 or newer")?;
     let sent = child.stdin.take().unwrap().write_all(files);
     let ok = child.wait().is_ok_and(|s| s.success()) && sent.is_ok();
@@ -142,7 +151,11 @@ pub fn remove(quiet: bool) -> Result<bool, String> {
         shield::ask(false, &scanner).map_err(|e| format!("the PowerShell shield must be turned off first, but {e}"))?;
     }
     let data = folder("LOCALAPPDATA")?.join("fangscan");
-    let locked = Command::new(&scanner).arg("--list-quarantine").creation_flags(super::NO_WINDOW).output().map_or(0, |o| o.stdout.split(|&b| b == b'\n').filter(|l| l.windows(2).any(|w| w == b"  ")).count());
+    let locked = Command::new(&scanner)
+        .arg("--list-quarantine")
+        .creation_flags(super::NO_WINDOW)
+        .output()
+        .map_or(0, |o| o.stdout.split(|&b| b == b'\n').filter(|l| l.windows(2).any(|w| w == b"  ")).count());
     let question = match locked {
         0 => "Also delete your fangscan settings and reports?".to_string(),
         1 => "Also delete your fangscan settings, reports and the file in quarantine?\n\nYou can't get that file back afterwards.".to_string(),
@@ -164,8 +177,11 @@ pub fn remove(quiet: bool) -> Result<bool, String> {
     }
     // The path goes in by a variable, as a name with a % in it would be read as one. `rd` only takes an empty folder.
     let _ = std::env::set_current_dir(folder("SystemRoot")?);
-    let _ = Command::new(folder("SystemRoot")?.join(r"System32\cmd.exe")).env("FANGSCAN_HOME", &home).creation_flags(super::NO_WINDOW)
-        .raw_arg(r#"/d /c "ping -n 3 127.0.0.1 >nul & del /q "%FANGSCAN_HOME%\Fangscan.exe" & rd "%FANGSCAN_HOME%"""#).spawn();
+    let _ = Command::new(folder("SystemRoot")?.join(r"System32\cmd.exe"))
+        .env("FANGSCAN_HOME", &home)
+        .creation_flags(super::NO_WINDOW)
+        .raw_arg(r#"/d /c "ping -n 3 127.0.0.1 >nul & del /q "%FANGSCAN_HOME%\Fangscan.exe" & rd "%FANGSCAN_HOME%"""#)
+        .spawn();
     Ok(true)
 }
 

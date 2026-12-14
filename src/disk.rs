@@ -59,10 +59,21 @@ fn vhdx(source: &mut Source) -> Option<Blocks> {
     const BAT: [u8; 4] = [0x66, 0x77, 0xc2, 0x2d];
     const ABOUT: [u8; 4] = [0x06, 0xa2, 0x7c, 0x8b];
     let regions = piece(source, 192 << 10, 64 << 10).filter(|r| r.starts_with(b"regi"))?;
-    let region = |id: [u8; 4]| (0..le(&regions, 8, 4)?.min(2047) as usize).map(|i| 16 + i * 32).find(|&at| regions.get(at..at + 4) == Some(&id)).and_then(|at| Some((le(&regions, at + 16, 8)?, le(&regions, at + 24, 4)?)));
+    let region = |id: [u8; 4]| {
+        (0..le(&regions, 8, 4)?.min(2047) as usize)
+            .map(|i| 16 + i * 32)
+            .find(|&at| regions.get(at..at + 4) == Some(&id))
+            .and_then(|at| Some((le(&regions, at + 16, 8)?, le(&regions, at + 24, 4)?)))
+    };
     let (table_at, table_size) = region(BAT)?;
     let about = piece(source, region(ABOUT)?.0, 1 << 20).filter(|a| a.starts_with(b"metadata"))?;
-    let item = |id: [u8; 4]| (0..le(&about, 10, 2)?.min(2047) as usize).map(|i| 32 + i * 32).find(|&at| about.get(at..at + 4) == Some(&id)).and_then(|at| le(&about, at + 16, 4)).map(|at| at as usize);
+    let item = |id: [u8; 4]| {
+        (0..le(&about, 10, 2)?.min(2047) as usize)
+            .map(|i| 32 + i * 32)
+            .find(|&at| about.get(at..at + 4) == Some(&id))
+            .and_then(|at| le(&about, at + 16, 4))
+            .map(|at| at as usize)
+    };
     let settings = item([0x37, 0x67, 0xa1, 0xca])?;
     let length = le(&about, item([0x24, 0x42, 0xa5, 0x2f])?, 8)?;
     let sector = le(&about, item([0x1d, 0xbf, 0x41, 0x81])?, 4)?;
@@ -129,7 +140,9 @@ pub fn files(source: &mut Source) -> Option<Vec<File>> {
 fn known(boot: &[u8]) -> bool {
     boot.len() == 512
         && boot[510..] == [0x55, 0xaa]
-        && (boot[3..11] == *b"NTFS    " || boot[3..11] == *b"EXFAT   " || matches!(boot[0], 0xeb | 0xe9) && matches!(boot[11..13], [0, 2 | 4 | 8 | 16]) && boot[13].is_power_of_two() && matches!(boot[16], 1 | 2))
+        && (boot[3..11] == *b"NTFS    "
+            || boot[3..11] == *b"EXFAT   "
+            || matches!(boot[0], 0xeb | 0xe9) && matches!(boot[11..13], [0, 2 | 4 | 8 | 16]) && boot[13].is_power_of_two() && matches!(boot[16], 1 | 2))
 }
 
 // ---------- FAT and exFAT ----------
@@ -197,8 +210,20 @@ fn fat(source: &mut Source, start: u64, boot: &[u8]) -> Option<Vec<File>> {
     let root_at = start + (reserved + tables * table) * sector;
     let data_at = root_at + (roots * 32).next_multiple_of(sector);
     let count = (start + total * sector).checked_sub(data_at)? / cluster;
-    let bits = if count < 4085 { 12 } else if count < 65525 { 16 } else { 32 };
-    let chains = Chains { table: piece(source, start + reserved * sector, (table * sector).min(MAX_LIST * 4))?, bits, base: data_at.checked_sub(2 * cluster)?, cluster, count };
+    let bits = if count < 4085 {
+        12
+    } else if count < 65525 {
+        16
+    } else {
+        32
+    };
+    let chains = Chains {
+        table: piece(source, start + reserved * sector, (table * sector).min(MAX_LIST * 4))?,
+        bits,
+        base: data_at.checked_sub(2 * cluster)?,
+        cluster,
+        count,
+    };
     let root = if bits == 32 { chains.parts(le(boot, 44, 4)?, MAX_LIST, false) } else { vec![(root_at, roots * 32)] };
     let (mut folders, mut seen, mut files) = (vec![(String::new(), root)], HashSet::new(), Vec::new());
     while let Some((prefix, parts)) = folders.pop() {
@@ -221,8 +246,26 @@ fn fat(source: &mut Source, start: u64, boot: &[u8]) -> Option<Vec<File>> {
                 continue; // the name of the disk, or this folder and the one it is in
             }
             // Short names are in capitals, with a note if they should be shown small.
-            let short = |raw: &[u8], small: bool| raw.iter().map(|&b| if b >= 128 { '_' } else if small { char::from(b).to_ascii_lowercase() } else { char::from(b) }).collect::<String>().trim_end().to_string();
-            let name = if name.is_empty() { format!("{}.{}", short(&e[..8], e[12] & 8 != 0), short(&e[8..11], e[12] & 16 != 0)).trim_end_matches('.').to_string() } else { utf16(&name) };
+            let short = |raw: &[u8], small: bool| {
+                raw.iter()
+                    .map(|&b| {
+                        if b >= 128 {
+                            '_'
+                        } else if small {
+                            char::from(b).to_ascii_lowercase()
+                        } else {
+                            char::from(b)
+                        }
+                    })
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            };
+            let name = if name.is_empty() {
+                format!("{}.{}", short(&e[..8], e[12] & 8 != 0), short(&e[8..11], e[12] & 16 != 0)).trim_end_matches('.').to_string()
+            } else {
+                utf16(&name)
+            };
             let name = clean(&format!("{prefix}{name}"));
             let first = le(e, 20, 2)? << 16 & if bits == 32 { !0 } else { 0 } | le(e, 26, 2)?;
             if e[11] & 0x10 != 0 {

@@ -46,7 +46,10 @@ pub fn read(source: &mut Source) -> Option<(Vec<File>, Vec<Folder>)> {
         skipped += names.get(skipped..)?.iter().position(|&b| b == 0)? + 1;
     }
     let list = piece(source, (at + skipped) as u64, u64::from(folders) * (8 + per_folder as u64))?;
-    let folders = list.chunks_exact(8 + per_folder).map(|f| Some(Folder { start: u32_at(f, 0)?, blocks: u16_at(f, 4)?.into(), method: u16_at(f, 6)?, extra: per_block })).collect::<Option<Vec<_>>>()?;
+    let folders = list
+        .chunks_exact(8 + per_folder)
+        .map(|f| Some(Folder { start: u32_at(f, 0)?, blocks: u16_at(f, 4)?.into(), method: u16_at(f, 6)?, extra: per_block }))
+        .collect::<Option<Vec<_>>>()?;
     let list = piece(source, u32_at(&head, 16)?, u64::from(files) * (16 + 256))?;
     let (mut found, mut rest) = (Vec::new(), list.as_slice());
     for _ in 0..files {
@@ -128,7 +131,13 @@ fn lzx(mut data: Vec<u8>, window: u32, size: usize) -> Option<Vec<u8>> {
         _ => return None,
     };
     let extra = |slot: usize| if slot < 4 { 0 } else { (slot / 2 - 1).min(17) };
-    let bases: Vec<usize> = (0..slots).scan(0, |base, slot| { let this = *base; *base += 1 << extra(slot); Some(this) }).collect();
+    let bases: Vec<usize> = (0..slots)
+        .scan(0, |base, slot| {
+            let this = *base;
+            *base += 1 << extra(slot);
+            Some(this)
+        })
+        .collect();
     // It is read in pairs of bytes, with the second one first.
     data.resize(data.len().next_multiple_of(2), 0);
     data.chunks_exact_mut(2).for_each(|p| p.swap(0, 1));
@@ -231,7 +240,12 @@ mod tests {
     fn nonsense_does_no_harm() {
         let mut seed = 5u32;
         for round in 0..2000u32 {
-            let mut data: Vec<u8> = (0..400).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 24) as u8 }).collect();
+            let mut data: Vec<u8> = (0..400)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect();
             data[1] = (round % 4) as u8 * 0x10;
             lzx(data, 15 + round % 7, 5000);
         }

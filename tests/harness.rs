@@ -49,11 +49,7 @@ fn main() {
     // Stands in for the user's list of known malware, so the real one is neither read nor needed.
     fs::create_dir_all(work.join("appdata").join("fangscan")).unwrap();
     fs::copy(corpus.join("known-bad.txt"), work.join("appdata").join("fangscan").join("known-bad.txt")).unwrap();
-    fs::write(
-        work.join("appdata").join("fangscan").join("bad-addresses.txt"),
-        "# a stand-in for a blocklist\n127.0.0.1 listed.example\n",
-    )
-    .unwrap();
+    fs::write(work.join("appdata").join("fangscan").join("bad-addresses.txt"), "# a stand-in for a blocklist\n127.0.0.1 listed.example\n").unwrap();
     fs::write(work.join("appdata").join("fangscan").join("rules.txt"), "5 | zebra-loader & stage two | starts the zebra loader\n").unwrap();
     // SAFETY: nothing else runs yet that could read the environment at the same time.
     unsafe { env::set_var("LOCALAPPDATA", work.join("appdata")) };
@@ -103,9 +99,7 @@ fn main() {
             }
         }
     }
-    println!(
-        "\nCaught {caught} of {malicious} malicious samples, {false_alarms} false alarms, {failures} wrong verdicts."
-    );
+    println!("\nCaught {caught} of {malicious} malicious samples, {false_alarms} false alarms, {failures} wrong verdicts.");
     let escaped = Path::new(ESCAPED).exists();
     println!("Sandbox held against {held} of {attacks} attacks, {}.", if escaped { "BUT ONE ESCAPED" } else { "nothing escaped" });
     failures += usize::from(escaped);

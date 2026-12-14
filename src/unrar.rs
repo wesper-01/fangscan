@@ -310,7 +310,12 @@ mod tests {
     fn nonsense_does_no_harm() {
         let mut seed = 3u32;
         for round in 0..3000 {
-            let mut data: Vec<u8> = (0..300).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 24) as u8 }).collect();
+            let mut data: Vec<u8> = (0..300)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect();
             // A valid start, so the codes and the text after them get read.
             data[0] = 0xc0 | 0x08 | (round % 8) as u8;
             (data[2], data[3]) = (0x20, 1);

@@ -598,9 +598,7 @@ fn reduce(out: &[T], statement: usize, ps: bool) -> Option<(usize, Tok)> {
         [.., T(Sym('['), _), T(Word(w), _), T(Sym(']'), _), T(Num(n), _)] if is(w, &["char"]) => text(4, letter(*n)?),
         [.., T(Sym('['), _), T(Word(w), _), T(Sym(']'), _), T(Str(s, _), _)] if is(w, &["char", "string"]) => text(4, s.clone()),
         // 'a' -replace 'b', 'c'
-        [.., T(Str(s, _), _), T(Word(w), _), T(Str(from, _), _), T(Sym(','), _), T(Str(to, _), _)]
-            if is(w, &["-replace", "-creplace", "-ireplace"]) =>
-        {
+        [.., T(Str(s, _), _), T(Word(w), _), T(Str(from, _), _), T(Sym(','), _), T(Str(to, _), _)] if is(w, &["-replace", "-creplace", "-ireplace"]) => {
             text(5, replace(s, &from.replace('\\', ""), to)?)
         }
         // 'x','y' -join ''
@@ -847,8 +845,35 @@ pub fn inflate_after(mut out: Vec<u8>, data: &[u8], max: usize, far: bool) -> Op
         (counts, symbols)
     }
     const LENGTH: [(usize, usize); 29] = [
-        (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 1), (13, 1), (15, 1), (17, 1), (19, 2), (23, 2), (27, 2),
-        (31, 2), (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4), (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
+        (3, 0),
+        (4, 0),
+        (5, 0),
+        (6, 0),
+        (7, 0),
+        (8, 0),
+        (9, 0),
+        (10, 0),
+        (11, 1),
+        (13, 1),
+        (15, 1),
+        (17, 1),
+        (19, 2),
+        (23, 2),
+        (27, 2),
+        (31, 2),
+        (35, 3),
+        (43, 3),
+        (51, 3),
+        (59, 3),
+        (67, 4),
+        (83, 4),
+        (99, 4),
+        (115, 4),
+        (131, 5),
+        (163, 5),
+        (195, 5),
+        (227, 5),
+        (258, 0),
     ];
     let mut bits = Bits(data, 0);
     loop {
@@ -869,7 +894,19 @@ pub fn inflate_after(mut out: Vec<u8>, data: &[u8], max: usize, far: bool) -> Op
                 continue;
             }
             1 => {
-                let fixed: Vec<usize> = (0..288).map(|s| if s < 144 { 8 } else if s < 256 { 9 } else if s < 280 { 7 } else { 8 }).collect();
+                let fixed: Vec<usize> = (0..288)
+                    .map(|s| {
+                        if s < 144 {
+                            8
+                        } else if s < 256 {
+                            9
+                        } else if s < 280 {
+                            7
+                        } else {
+                            8
+                        }
+                    })
+                    .collect();
                 (table(&fixed), table(&[5; 32][..if far { 32 } else { 30 }]))
             }
             2 => {
@@ -994,7 +1031,10 @@ mod tests {
             unhide(&text, Lang::VbScript, &|_| false);
         }
         // Cut-off and scrambled scripts: nothing to find, but nothing may crash either.
-        let pieces = ["'", "\"", "@'\n", "(", ")", "[", "]", "[char]", "-join", "-f", "{0}", "$a", "=", "+", "&H", "&", "`", "#", "<#", "_", "1", ",", ".", "é", "\r", "\n", "Chr(", "${"];
+        let pieces = [
+            "'", "\"", "@'\n", "(", ")", "[", "]", "[char]", "-join", "-f", "{0}", "$a", "=", "+", "&H", "&", "`", "#", "<#", "_", "1", ",", ".", "é", "\r",
+            "\n", "Chr(", "${",
+        ];
         let mut seed = 7u32;
         for _ in 0..20_000 {
             let text: String = (0..12)

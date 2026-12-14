@@ -206,7 +206,9 @@ mod tests {
     #[test]
     fn leaves_the_modules_of_windows_alone() {
         let modules = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules");
-        for name in [r"Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psm1", r"Storage\StorageScripts.psm1", r"PSWorkflowUtility\PSWorkflowUtility.psm1"] {
+        for name in
+            [r"Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psm1", r"Storage\StorageScripts.psm1", r"PSWorkflowUtility\PSWorkflowUtility.psm1"]
+        {
             let path = modules.join(name);
             let text = crate::decode(&fs::read(&path).unwrap());
             let mut j = Judge::default();

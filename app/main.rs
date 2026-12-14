@@ -107,9 +107,10 @@ static APP: OnceLock<App> = OnceLock::new();
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
     if let [_, what, to, scanner] = arguments.as_slice()
-        && what == "--shield" {
-            std::process::exit(shield::change(to == "on", Path::new(scanner))); // with administrator rights, see shield.rs
-        }
+        && what == "--shield"
+    {
+        std::process::exit(shield::change(to == "on", Path::new(scanner))); // with administrator rights, see shield.rs
+    }
     let (quiet, removing) = (arguments.iter().any(|a| a == "--quiet"), arguments.iter().any(|a| a == "--uninstall"));
     let packed = setup::packed();
     if removing || packed.is_some() {
@@ -173,7 +174,13 @@ fn start() -> Result<(), String> {
         (s.starts, s.shield) = (starts, shield);
     });
     app.state().told = app.stopped().len();
-    thread::spawn(move || win::watch(&app.data, |path, _| if path.ends_with("stopped.txt") { app.tell() }));
+    thread::spawn(move || {
+        win::watch(&app.data, |path, _| {
+            if path.ends_with("stopped.txt") {
+                app.tell()
+            }
+        })
+    });
     if app.is_on("scan-on-start") {
         app.queue(app.watched.clone(), "Downloads and Desktop", true);
     }
@@ -255,7 +262,10 @@ impl App {
         s.told = all.len();
         if let Some(why) = all.last().filter(|_| new).and_then(|l| l.splitn(3, '|').nth(2)) {
             let first = why.split("; ").next().unwrap_or("");
-            s.message = Some(("Stopped dangerous PowerShell code".into(), format!("Why: {first}. If you know it's fine, you can let it run in fangscan, under Settings.")));
+            s.message = Some((
+                "Stopped dangerous PowerShell code".into(),
+                format!("Why: {first}. If you know it's fine, you can let it run in fangscan, under Settings."),
+            ));
             drop(s);
             win::refresh();
         }
@@ -287,7 +297,10 @@ impl App {
                 }
             }
             // Files that arrive during a scan go together afterwards, instead of as many small scans.
-            let busy = { let s = self.state(); s.running.is_some() || s.queued > 0 };
+            let busy = {
+                let s = self.state();
+                s.running.is_some() || s.queued > 0
+            };
             if busy {
                 continue;
             }
@@ -336,7 +349,16 @@ impl App {
             }
             s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
         }
-        let mut child = match Command::new(&self.scanner).arg("--live").args(&job.paths).env("FANGSCAN_PASSWORD", &job.password).envs(job.new.then_some(("FANGSCAN_NEW", "1"))).creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        let mut child = match Command::new(&self.scanner)
+            .arg("--live")
+            .args(&job.paths)
+            .env("FANGSCAN_PASSWORD", &job.password)
+            .envs(job.new.then_some(("FANGSCAN_NEW", "1")))
+            .creation_flags(NO_WINDOW)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        {
             Ok(child) => child,
             Err(_) => return self.state().running = None,
         };
@@ -488,7 +510,11 @@ impl App {
             "/api/about" => self.about.clone(),
             "/api/quarantined" => {
                 let lines = self.manage("--list-quarantine", "").unwrap_or_default();
-                let items: Vec<String> = lines.lines().filter_map(|l| l.split_once("  ")).map(|(id, path)| format!(r#"{{"id":{},"path":{}}}"#, json_str(id), json_str(path))).collect();
+                let items: Vec<String> = lines
+                    .lines()
+                    .filter_map(|l| l.split_once("  "))
+                    .map(|(id, path)| format!(r#"{{"id":{},"path":{}}}"#, json_str(id), json_str(path)))
+                    .collect();
                 format!("[{}]", items.join(","))
             }
             "/api/scan" => {
@@ -597,29 +623,59 @@ impl App {
         let (text, watching) = (self.settings(), self.watching());
         let folders: Vec<String> = self.watched.iter().map(|p| json_str(&name_of(&p.to_string_lossy()))).collect();
         let allowed = fs::read_to_string(self.data.join("stop-allow.txt")).unwrap_or_default();
-        let stopped: Vec<String> = self.stopped().iter().rev().take(20).filter_map(|l| {
-            let mut parts = l.splitn(3, '|');
-            let (time, fingerprint, why) = (parts.next()?.parse::<u64>().ok()?, parts.next()?, parts.next()?);
-            Some(format!("[{time},{},{},{}]", json_str(fingerprint), json_str(why), allowed.contains(fingerprint)))
-        }).collect();
+        let stopped: Vec<String> = self
+            .stopped()
+            .iter()
+            .rev()
+            .take(20)
+            .filter_map(|l| {
+                let mut parts = l.splitn(3, '|');
+                let (time, fingerprint, why) = (parts.next()?.parse::<u64>().ok()?, parts.next()?, parts.next()?);
+                Some(format!("[{time},{},{},{}]", json_str(fingerprint), json_str(why), allowed.contains(fingerprint)))
+            })
+            .collect();
         let s = self.state();
-        let shield = match s.shield { shield::Shield::Off => "off", shield::Shield::On => "on", shield::Shield::Old => "old" };
+        let shield = match s.shield {
+            shield::Shield::Off => "off",
+            shield::Shield::On => "on",
+            shield::Shield::Old => "old",
+        };
         let running = s.running.as_ref().map_or("null".into(), |p| {
             let current = if p.current.is_empty() { "\"\"" } else { &p.current };
-            format!(r#"{{"title":{},"done":{},"total":{},"current":{current},"found":{},"danger":{}}}"#, json_str(&p.title), p.done, p.total, p.found, p.worst >= MALWARE)
+            format!(
+                r#"{{"title":{},"done":{},"total":{},"current":{current},"found":{},"danger":{}}}"#,
+                json_str(&p.title),
+                p.done,
+                p.total,
+                p.found,
+                p.worst >= MALWARE
+            )
         });
         // Enough for a week's chart and the list of last checks.
         let since = now().saturating_sub(8 * 86_400);
         let recent = s.history.len().saturating_sub(6);
-        let history: Vec<String> = s.history.iter().enumerate().filter_map(|(i, line)| {
-            let mut p = line.splitn(5, '|');
-            let (time, files, bad, odd) = (p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?);
-            (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{}]", json_str(p.next().unwrap_or(""))))
-        }).collect();
+        let history: Vec<String> = s
+            .history
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let mut p = line.splitn(5, '|');
+                let (time, files, bad, odd) =
+                    (p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?);
+                (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{}]", json_str(p.next().unwrap_or(""))))
+            })
+            .collect();
         format!(
             r#"{{"shield":"{shield}","stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
-            stopped.join(","), folders.join(","), s.queued, s.version, history.join(","), json_str(&self.data.join("dropped").to_string_lossy()), s.starts,
-            setting(&text, "auto-quarantine") == "on", setting(&text, "zip-depth") != "0",
+            stopped.join(","),
+            folders.join(","),
+            s.queued,
+            s.version,
+            history.join(","),
+            json_str(&self.data.join("dropped").to_string_lossy()),
+            s.starts,
+            setting(&text, "auto-quarantine") == "on",
+            setting(&text, "zip-depth") != "0",
         )
     }
 }
@@ -635,7 +691,13 @@ impl win::Tray for App {
             1 => "1 file needs you".into(),
             n => format!("{n} files need you"),
         };
-        let icon = if waiting > 0 { win::Icon::Alert } else if watching { win::Icon::On } else { win::Icon::Paused };
+        let icon = if waiting > 0 {
+            win::Icon::Alert
+        } else if watching {
+            win::Icon::On
+        } else {
+            win::Icon::Paused
+        };
         (icon, format!("fangscan: {text}"))
     }
 

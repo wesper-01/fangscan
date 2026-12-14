@@ -280,7 +280,8 @@ struct Lock {
 }
 
 const PAD: [u8; 32] = [
-    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
+    0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C,
+    0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A,
 ];
 
 fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
@@ -291,12 +292,14 @@ fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
         s.swap(i, j);
     }
     let (mut i, mut j) = (0usize, 0usize);
-    data.iter().map(|b| {
-        i = (i + 1) % 256;
-        j = (j + usize::from(s[i])) % 256;
-        s.swap(i, j);
-        b ^ s[(usize::from(s[i]) + usize::from(s[j])) % 256]
-    }).collect()
+    data.iter()
+        .map(|b| {
+            i = (i + 1) % 256;
+            j = (j + usize::from(s[i])) % 256;
+            s.swap(i, j);
+            b ^ s[(usize::from(s[i]) + usize::from(s[j])) % 256]
+        })
+        .collect()
 }
 
 impl Lock {
@@ -309,7 +312,8 @@ impl Lock {
             let name = about.get(for_what).map_or("Identity", Value::name);
             about.get("CF").and_then(|c| c.get(name)).and_then(|c| c.get("CFM")).map_or("None", Value::name).to_string()
         };
-        let (aes, plain_streams) = if kind >= 4 { (way("StmF").starts_with("AES") || way("StrF").starts_with("AES"), way("StmF") == "None") } else { (false, false) };
+        let (aes, plain_streams) =
+            if kind >= 4 { (way("StmF").starts_with("AES") || way("StrF").starts_with("AES"), way("StmF") == "None") } else { (false, false) };
         if revision >= 5 {
             let mut secret = password.as_bytes().to_vec();
             secret.truncate(127);
@@ -612,14 +616,23 @@ fn judge(d: &[u8], all: &mut HashMap<u32, Object>, lock: Option<(Lock, Option<u3
             "JavaScript" | "Rendition" => scripts.extend(map.get("JS").and_then(&mut text)),
             "Launch" => {
                 let win = map.get("Win").and_then(see).unwrap_or(Value::Other);
-                let file = |v: &Value| v.get("F").and_then(see).map_or(String::new(), |f| letters(if let Value::Text(t) = &f { t } else { f.get("F").map_or(&[], Value::bytes) }));
+                let file = |v: &Value| {
+                    v.get("F").and_then(see).map_or(String::new(), |f| letters(if let Value::Text(t) = &f { t } else { f.get("F").map_or(&[], Value::bytes) }))
+                };
                 let program = [file(&win), file(value)].into_iter().find(|f| !f.is_empty()).unwrap_or_default();
                 let with = win.get("P").map_or(String::new(), |p| letters(p.bytes()));
                 let shown = format!("{program} {with}");
                 let low = shown.to_ascii_lowercase();
                 // Old catalogues open other documents this way.
-                let harmless = with.is_empty() && [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt", ".htm", ".html", ".jpg"].iter().any(|e| low.trim_end().ends_with(e));
-                add(&mut seen, if harmless { 1 } else { 5 }, "starts a program when you click, or by itself", "T1204.002", &format!("starts: {}", shown.trim()));
+                let harmless =
+                    with.is_empty() && [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt", ".htm", ".html", ".jpg"].iter().any(|e| low.trim_end().ends_with(e));
+                add(
+                    &mut seen,
+                    if harmless { 1 } else { 5 },
+                    "starts a program when you click, or by itself",
+                    "T1204.002",
+                    &format!("starts: {}", shown.trim()),
+                );
             }
             "URI" => seen.links.extend(map.get("URI").map(|u| letters(u.bytes()))),
             "SubmitForm" | "ImportData" | "GoToR" => {
@@ -670,13 +683,27 @@ fn script(seen: &mut Seen, starts: bool) {
     }
     let low = seen.macros.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let line = |word: &str| low.find(word).map_or(String::new(), |at| crate::snippet(seen.macros[seen.macros[..at].rfind('\n').map_or(0, |n| n + 1)..].lines().next().unwrap_or(""), 0));
+    let line = |word: &str| {
+        low.find(word)
+            .map_or(String::new(), |at| crate::snippet(seen.macros[seen.macros[..at].rfind('\n').map_or(0, |n| n + 1)..].lines().next().unwrap_or(""), 0))
+    };
     let mut found: Vec<(u32, &str, &'static str, String)> = Vec::new();
     if has(&["exportdataobject"]) && has(&["nlaunch"]) {
         found.push((5, "script starts a file hidden in the PDF", "T1204.002", line("exportdataobject")));
     }
     // Functions whose only fame is having been broken into.
-    if let Some(word) = ["collab.geticon", "collab.collectemailinfo", "media.newplayer", "spell.customdictionaryopen", "xfa.resolvenode", "doc.printseps", "util.printf(\"%45000"].iter().find(|w| low.contains(**w)) {
+    if let Some(word) = [
+        "collab.geticon",
+        "collab.collectemailinfo",
+        "media.newplayer",
+        "spell.customdictionaryopen",
+        "xfa.resolvenode",
+        "doc.printseps",
+        "util.printf(\"%45000",
+    ]
+    .iter()
+    .find(|w| low.contains(**w))
+    {
         found.push((4, "script uses a known hole in PDF readers", "T1203", line(word)));
     }
     if has(&["unescape("]) && has(&["%u9090", "%u0c0c", "%u4141", "\\u9090", "\\u0c0c"]) {
@@ -725,7 +752,22 @@ mod tests {
 
     #[test]
     fn nonsense_does_no_harm() {
-        let parts: [&[u8]; 14] = [b"1 0 obj", b"<<", b">>", b"/S/JavaScript/JS", b"(", b")", b"[", b"]", b"2 0 R", b"stream\n", b"endstream", b"trailer", b"/Type/ObjStm/N 3/First 4/Filter/FlateDecode", b"/Encrypt<</V 4/R 4/U(a)/O(b)/P 1>>"];
+        let parts: [&[u8]; 14] = [
+            b"1 0 obj",
+            b"<<",
+            b">>",
+            b"/S/JavaScript/JS",
+            b"(",
+            b")",
+            b"[",
+            b"]",
+            b"2 0 R",
+            b"stream\n",
+            b"endstream",
+            b"trailer",
+            b"/Type/ObjStm/N 3/First 4/Filter/FlateDecode",
+            b"/Encrypt<</V 4/R 4/U(a)/O(b)/P 1>>",
+        ];
         let mut seed = 11u32;
         for _ in 0..4000 {
             let mut d = b"1 0 obj<<>>endobj ".to_vec();

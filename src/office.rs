@@ -67,7 +67,16 @@ impl<'a> Ole<'a> {
             return None;
         }
         let sector = 1usize << le(data, 30, 2).filter(|s| (9..=12).contains(s))?;
-        let mut ole = Ole { data, sector, table: Vec::new(), small: Vec::new(), small_table: Vec::new(), limit: le(data, 56, 4)?.min(1 << 16), left: (data.len() * 4 + (1 << 20)).into(), streams: Vec::new() };
+        let mut ole = Ole {
+            data,
+            sector,
+            table: Vec::new(),
+            small: Vec::new(),
+            small_table: Vec::new(),
+            limit: le(data, 56, 4)?.min(1 << 16),
+            left: (data.len() * 4 + (1 << 20)).into(),
+            streams: Vec::new(),
+        };
         // Where the table is: the first 109 places are in the header, the others in a chain.
         let numbers = |d: &[u8]| d.chunks_exact(4).map(|n| u32::from_le_bytes(n.try_into().unwrap())).collect::<Vec<_>>();
         let mut places = numbers(data.get(76..512)?);
@@ -192,7 +201,24 @@ fn unpack_macro(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// What makes a macro start without being asked.
-const STARTS: &[&str] = &["autoopen", "auto_open", "autoexec", "autonew", "autoclose", "auto_close", "document_open", "document_new", "document_close", "workbook_open", "workbook_activate", "workbook_beforeclose", "presentation_open", "slideshowbegin", "_layout(", "_painted("];
+const STARTS: &[&str] = &[
+    "autoopen",
+    "auto_open",
+    "autoexec",
+    "autonew",
+    "autoclose",
+    "auto_close",
+    "document_open",
+    "document_new",
+    "document_close",
+    "workbook_open",
+    "workbook_activate",
+    "workbook_beforeclose",
+    "presentation_open",
+    "slideshowbegin",
+    "_layout(",
+    "_painted(",
+];
 
 /// The macros in a container, wherever in it they are.
 fn macros(ole: &Ole, seen: &mut Seen) {
@@ -299,7 +325,9 @@ fn sheets(book: &[u8], seen: &mut Seen) {
         match kind {
             0x85 if body.get(5) == Some(&1) => sheet = Some(String::from_utf8_lossy(body.get(8..).unwrap_or_default()).into_owned()),
             // A name that Excel itself knows, number 1: run this on opening.
-            0x18 if body.first().is_some_and(|f| f & 0x20 != 0) && body.get(3) == Some(&1) && (body.get(14) == Some(&1) || body.get(15) == Some(&1)) => starts = true,
+            0x18 if body.first().is_some_and(|f| f & 0x20 != 0) && body.get(3) == Some(&1) && (body.get(14) == Some(&1) || body.get(15) == Some(&1)) => {
+                starts = true
+            }
             _ => {}
         }
         at += 4 + size;
@@ -339,7 +367,8 @@ fn new(source: &mut Source, name: &str, seen: &mut Seen) {
     for entry in &list {
         let path = entry.name.to_ascii_lowercase();
         let (links, bin) = (path.ends_with(".rels"), path.ends_with(".bin"));
-        let body = matches!(path.as_str(), "word\\document.xml" | "word\\footnotes.xml") || path.starts_with("word\\header") || path.starts_with("word\\footer");
+        let body =
+            matches!(path.as_str(), "word\\document.xml" | "word\\footnotes.xml") || path.starts_with("word\\header") || path.starts_with("word\\footer");
         if path.starts_with("xl\\macrosheets\\") && path.ends_with(".xml") {
             seen.add(2, "has macros of a kind that Excel replaced in 1993", "T1059.005", &format!("macro sheet: {}", entry.name));
         }
@@ -392,7 +421,9 @@ fn relations(text: &str, seen: &mut Seen) {
             continue;
         }
         match kind {
-            "attachedTemplate" | "oleObject" | "frame" | "subDocument" | "externalLinkPath" if low.starts_with("mhtml:") || low.contains("!x-usc:") || low.ends_with('!') => {
+            "attachedTemplate" | "oleObject" | "frame" | "subDocument" | "externalLinkPath"
+                if low.starts_with("mhtml:") || low.contains("!x-usc:") || low.ends_with('!') =>
+            {
                 seen.add(5, "fetches code from the internet when opened", "T1221", &format!("fetches: {target}"));
             }
             "attachedTemplate" | "oleObject" | "frame" | "subDocument" if !low.starts_with("file://") || low.starts_with("file://\\\\") => {
@@ -464,7 +495,8 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 
 /// Since Office 2010. The settings are XML, first for the document and then for the password.
 fn newer_lock(about: &str, body: &[u8], password: &str) -> Option<Vec<u8>> {
-    let tag = |name: &str| about.split('<').find(|t| t.split(|c: char| c.is_whitespace() || c == '/').next().is_some_and(|n| n.rsplit(':').next() == Some(name)));
+    let tag =
+        |name: &str| about.split('<').find(|t| t.split(|c: char| c.is_whitespace() || c == '/').next().is_some_and(|n| n.rsplit(':').next() == Some(name)));
     let value = |tag: &str, name: &str| Some(tag.split_once(&format!(" {name}=\""))?.1.split_once('"')?.0.to_string());
     let (document, lock) = (tag("keyData")?, tag("encryptedKey")?);
     let hash = |tag: &str| match value(tag, "hashAlgorithm")?.as_str() {
@@ -553,7 +585,11 @@ mod tests {
     #[test]
     fn unpacks_macros() {
         // The example from Microsoft's description of the format.
-        let packed = [0x01, 0x2F, 0xB0, 0x00, 0x23, 0x61, 0x61, 0x61, 0x62, 0x63, 0x64, 0x65, 0x82, 0x66, 0x00, 0x70, 0x61, 0x67, 0x68, 0x69, 0x6A, 0x01, 0x38, 0x08, 0x61, 0x6B, 0x6C, 0x00, 0x30, 0x6D, 0x6E, 0x6F, 0x70, 0x06, 0x71, 0x02, 0x70, 0x04, 0x10, 0x72, 0x73, 0x74, 0x75, 0x76, 0x10, 0x77, 0x78, 0x79, 0x7A, 0x00, 0x3C];
+        let packed = [
+            0x01, 0x2F, 0xB0, 0x00, 0x23, 0x61, 0x61, 0x61, 0x62, 0x63, 0x64, 0x65, 0x82, 0x66, 0x00, 0x70, 0x61, 0x67, 0x68, 0x69, 0x6A, 0x01, 0x38, 0x08,
+            0x61, 0x6B, 0x6C, 0x00, 0x30, 0x6D, 0x6E, 0x6F, 0x70, 0x06, 0x71, 0x02, 0x70, 0x04, 0x10, 0x72, 0x73, 0x74, 0x75, 0x76, 0x10, 0x77, 0x78, 0x79,
+            0x7A, 0x00, 0x3C,
+        ];
         assert_eq!(unpack_macro(&packed).unwrap(), b"#aaabcdefaaaaghijaaaaaklaaamnopqaaaaaaaaaaaarstuvwxyzaaa");
         for cut in 0..packed.len() {
             unpack_macro(&packed[..cut]);
@@ -567,7 +603,9 @@ mod tests {
             fields(text, &mut seen);
             seen.reasons.iter().map(|r| r.0).sum::<u32>()
         };
-        let field = |kind: &str, what: &str| format!("<w:fldChar/><w:instrText>{}</w:instrText><w:instrText>{} {what}</w:instrText><w:fldChar/>", &kind[..2], &kind[2..]);
+        let field = |kind: &str, what: &str| {
+            format!("<w:fldChar/><w:instrText>{}</w:instrText><w:instrText>{} {what}</w:instrText><w:fldChar/>", &kind[..2], &kind[2..])
+        };
         assert_eq!(judge(&field("DDE", "notes.exe board")), 5, "cut into pieces");
         assert_eq!(judge(&field("DDE", "Excel Sheet1")), 2);
         assert_eq!(judge(&field("PAGE", "dde.exe")), 0);

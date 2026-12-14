@@ -336,7 +336,12 @@ fn folder(r: &mut Reader) -> Option<Folder> {
         if kind & 0x10 != 0 && r.number()? != 1 || kind & 0x80 != 0 {
             return None; // more than one output, which no packer uses any more
         }
-        let settings = if kind & 0x20 != 0 { let n = r.number()?; r.take(n)?.to_vec() } else { Vec::new() };
+        let settings = if kind & 0x20 != 0 {
+            let n = r.number()?;
+            r.take(n)?.to_vec()
+        } else {
+            Vec::new()
+        };
         f.locked |= id == AES;
         inputs += count;
         f.coders.push(Coder { id, inputs: count, settings });
@@ -792,7 +797,12 @@ mod tests {
     fn nonsense_does_no_harm() {
         let mut seed = 1u32;
         let mut noise = |n: usize| -> Vec<u8> {
-            (0..n).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 24) as u8 }).collect()
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect()
         };
         for round in 0..300 {
             let mut data = noise(400);

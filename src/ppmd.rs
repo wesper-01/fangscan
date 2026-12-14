@@ -749,7 +749,10 @@ impl Model {
             let at = r.threshold(total);
             if at < high {
                 let mut sum = 0;
-                let s = (0..count).filter(|i| open(self, i)).map(|i| states + i * 6).find(|&s| { sum += self.freq(s); sum > at })?;
+                let s = (0..count).filter(|i| open(self, i)).map(|i| states + i * 6).find(|&s| {
+                    sum += self.freq(s);
+                    sum > at
+                })?;
                 r.decode(sum - self.freq(s), self.freq(s));
                 if let Some((i, k)) = see {
                     let see = &mut self.see[i][k];
@@ -963,7 +966,12 @@ mod tests {
     fn nonsense_does_no_harm() {
         let mut seed = 7u32;
         let mut noise = |n: usize| -> Vec<u8> {
-            (0..n).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 24) as u8 }).collect()
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect()
         };
         for round in 0..60u32 {
             // Little memory, so the model fills up and starts over many times.

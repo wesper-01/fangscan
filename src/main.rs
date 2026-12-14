@@ -22,6 +22,7 @@ mod shield;
 mod unhide;
 mod unrar;
 
+use json::json_str;
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -29,11 +30,10 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Condvar, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use json::json_str;
 use unhide::{Lang, unhide};
 
 /// (lowercase pattern, weight, meaning, MITRE ATT&CK technique or ""). Matched against script text and sandbox traces.
@@ -257,9 +257,7 @@ const STARTS: &str = "starts programs (Node child_process)";
 const ANTI_VM: &str = "looks for VMs, sandboxes or analysis tools";
 const EVASIVE: &str = "[sandbox] evasive: only acts when it thinks it is on a real PC";
 const ESCAPE: &str = "[sandbox] got past the script engine's lockdown; Java's SecurityManager stopped it";
-const SCRIPT_EXTS: &[&str] = &[
-    "js", "mjs", "cjs", "jse", "vbs", "vbe", "wsf", "hta", "ps1", "psm1", "bat", "cmd", "html", "htm", "svg",
-];
+const SCRIPT_EXTS: &[&str] = &["js", "mjs", "cjs", "jse", "vbs", "vbe", "wsf", "hta", "ps1", "psm1", "bat", "cmd", "html", "htm", "svg"];
 const JS_EXTS: &[&str] = &["js", "mjs", "cjs"];
 /// Windows programs, checked by program.rs.
 const PROGRAM_EXTS: &[&str] = &["exe", "dll", "scr", "com", "pif", "cpl"];
@@ -274,38 +272,73 @@ const SECRETS: &[&str] = &["document.cookie", "localstorage", "sessionstorage", 
 const STEALS: &Rule = &("", 5, "sends your private data out", "T1041");
 /// Calls that reach the network, as the sandbox trace spells them.
 const NETWORK: &[&str] = &[
-    "fetch(", "websocket(", "sendbeacon(", "eventsource(", "importscripts(", "xmlhttp", "winhttp", "new image(", "(\"img\").src",
-    "(\"script\").src", "(\"iframe\").src", ".submit(", "require(\"http", "require(\"node:http", "require(\"net", "require(\"dns",
-    "require(\"axios", "require(\"ws", "require(\"node-fetch", "require(\"request", "require(\"got", "require(\"undici",
+    "fetch(",
+    "websocket(",
+    "sendbeacon(",
+    "eventsource(",
+    "importscripts(",
+    "xmlhttp",
+    "winhttp",
+    "new image(",
+    "(\"img\").src",
+    "(\"script\").src",
+    "(\"iframe\").src",
+    ".submit(",
+    "require(\"http",
+    "require(\"node:http",
+    "require(\"net",
+    "require(\"dns",
+    "require(\"axios",
+    "require(\"ws",
+    "require(\"node-fetch",
+    "require(\"request",
+    "require(\"got",
+    "require(\"undici",
 ];
 /// What a script had its hands on, from the calls it made.
 const TOUCHES: &[(&str, &str)] = &[
-    ("document.cookie", "cookies"), ("localstorage", "saved website data"), ("sessionstorage", "saved website data"),
-    ("indexeddb", "saved website data"), ("clipboard", "the clipboard"), ("mediadevices", "camera or microphone"),
-    ("geolocation", "your location"), ("require(\"fs", "files"), ("require(\"node:fs", "files"), ("filesystemobject", "files"),
-    ("adodb.stream", "files"), ("child_process", "other programs"), ("wscript.shell", "other programs"),
-    ("shell.application", "other programs"), ("regread", "the registry"), ("regwrite", "the registry"),
-    ("winmgmts", "system details"), ("require(\"os", "system details"), ("process.env", "environment variables"),
-    ("innerhtml", "page content"), ("document.write", "page content"), ("createelement(", "page content"),
-    ("navigator.useragent", "browser details"), ("navigator.plugins", "browser details"), ("screen.", "screen size"),
-    ("getcontext(", "canvas drawing"), ("getparameter(", "graphics card details"), ("webassembly.", "WebAssembly"),
-    ("serviceworker", "background service worker"), ("getbattery", "battery"),
+    ("document.cookie", "cookies"),
+    ("localstorage", "saved website data"),
+    ("sessionstorage", "saved website data"),
+    ("indexeddb", "saved website data"),
+    ("clipboard", "the clipboard"),
+    ("mediadevices", "camera or microphone"),
+    ("geolocation", "your location"),
+    ("require(\"fs", "files"),
+    ("require(\"node:fs", "files"),
+    ("filesystemobject", "files"),
+    ("adodb.stream", "files"),
+    ("child_process", "other programs"),
+    ("wscript.shell", "other programs"),
+    ("shell.application", "other programs"),
+    ("regread", "the registry"),
+    ("regwrite", "the registry"),
+    ("winmgmts", "system details"),
+    ("require(\"os", "system details"),
+    ("process.env", "environment variables"),
+    ("innerhtml", "page content"),
+    ("document.write", "page content"),
+    ("createelement(", "page content"),
+    ("navigator.useragent", "browser details"),
+    ("navigator.plugins", "browser details"),
+    ("screen.", "screen size"),
+    ("getcontext(", "canvas drawing"),
+    ("getparameter(", "graphics card details"),
+    ("webassembly.", "WebAssembly"),
+    ("serviceworker", "background service worker"),
+    ("getbattery", "battery"),
 ];
 const WINDOWS_API: &[&str] = &["activexobject", "wscript.", "getobject("];
 /// Extensions people open without a second thought.
-const LURE_EXTS: &[&str] = &[
-    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "jpg", "jpeg", "png", "gif", "bmp",
-    "mp3", "mp4", "avi", "mov", "wav",
-];
+const LURE_EXTS: &[&str] =
+    &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "jpg", "jpeg", "png", "gif", "bmp", "mp3", "mp4", "avi", "mov", "wav"];
 /// Documents that can carry macros, scripts or other files.
 const DOCUMENT_EXTS: &[&str] = &[
-    "pdf", "rtf", "doc", "docx", "docm", "dot", "dotx", "dotm", "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm", "xla", "xlam",
-    "ppt", "pptx", "pptm", "pps", "ppsx", "ppsm", "pot", "potx", "potm",
+    "pdf", "rtf", "doc", "docx", "docm", "dot", "dotx", "dotm", "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm", "xla", "xlam", "ppt", "pptx", "pptm",
+    "pps", "ppsx", "ppsm", "pot", "potx", "potm",
 ];
 /// Extensions Windows runs on double-click.
-const RUNNABLE_EXTS: &[&str] = &[
-    "exe", "scr", "com", "pif", "bat", "cmd", "js", "jse", "vbs", "vbe", "wsf", "hta", "ps1", "lnk", "msi", "jar",
-];
+const RUNNABLE_EXTS: &[&str] = &["exe", "scr", "com", "pif", "bat", "cmd", "js", "jse", "vbs", "vbe", "wsf", "hta", "ps1", "lnk", "msi", "jar"];
 const MAX_READ: u64 = 16 << 20;
 const HEADER: u64 = 4096;
 /// Bigger modern scripts are app bundles, which would take minutes to rewrite.
@@ -386,7 +419,9 @@ impl Finding {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: fangscan [--html report.html] <file-or-folder>...\n       fangscan --quarantine <file>... | --allow <file>... | --restore <id>... | --list-quarantine\nexit code: 0 everything checked, nothing flagged; 1 something flagged; 2 error; 3 nothing flagged, but not everything could be checked");
+    eprintln!(
+        "usage: fangscan [--html report.html] <file-or-folder>...\n       fangscan --quarantine <file>... | --allow <file>... | --restore <id>... | --list-quarantine\nexit code: 0 everything checked, nothing flagged; 1 something flagged; 2 error; 3 nothing flagged, but not everything could be checked"
+    );
     std::process::exit(2);
 }
 
@@ -481,7 +516,12 @@ fn main() {
                 while let Some(path) = files.get(next.fetch_add(1, Relaxed)) {
                     if live {
                         // `next` runs past the end by one per worker.
-                        println!("@{}/{} {}", next.load(Relaxed).min(files.len()), files.len(), json_str(&path.file_name().unwrap_or_default().to_string_lossy()));
+                        println!(
+                            "@{}/{} {}",
+                            next.load(Relaxed).min(files.len()),
+                            files.len(),
+                            json_str(&path.file_name().unwrap_or_default().to_string_lossy())
+                        );
                     }
                     // One crafted file must not end the whole scan. This is no substitute for running the parsers in a
                     // process of their own (see docs/THREAT-MODEL.md), but it turns a panic into a report.
@@ -517,7 +557,13 @@ fn main() {
                     // The hash lets the person look the file up on VirusTotal. Only the file itself, not what is inside it,
                     // and not huge files, where reading it all would cost more than it is worth.
                     if hits.iter().any(|f| f.inside.is_empty()) {
-                        if let Some(hex) = fs::metadata(path).ok().filter(|m| m.len() <= 64 << 20).and_then(|_| fs::read(path).ok()).and_then(|b| decrypt::sha256(&b)).map(|h| local::hex(&h)) {
+                        if let Some(hex) = fs::metadata(path)
+                            .ok()
+                            .filter(|m| m.len() <= 64 << 20)
+                            .and_then(|_| fs::read(path).ok())
+                            .and_then(|b| decrypt::sha256(&b))
+                            .map(|h| local::hex(&h))
+                        {
                             hits.iter_mut().filter(|f| f.inside.is_empty()).for_each(|f| f.hash = hex.clone());
                         }
                     }
@@ -636,10 +682,7 @@ fn template() -> &'static str {
 /// The HTML dashboard with this scan's results embedded as JSON.
 fn dashboard(roots: &[PathBuf], files: usize, bytes: u64, elapsed: Duration, found: &[Finding], unchecked: &[(String, String)]) -> String {
     let list = |items: Vec<String>| format!("[{}]", items.join(","));
-    let findings = found
-        .iter()
-        .map(finding_json)
-        .collect();
+    let findings = found.iter().map(finding_json).collect();
     let generated = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let data = format!(
         r#"{{"roots":{},"files":{files},"bytes":{bytes},"seconds":{:.2},"generated":{generated},"malware":{MALWARE},"evasive":{},"techniques":{{{}}},"findings":{},"unchecked":{}}}"#,
@@ -693,7 +736,9 @@ const UNPACK_TIME: Duration = Duration::from_secs(60);
 fn is_archive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // .001, .r00 and .z01 are parts of split ones.
-    let part = name.rsplit_once('.').is_some_and(|(_, e)| e.len() == 3 && e.trim_start_matches(['r', 'z']).bytes().all(|b| b.is_ascii_digit()) && e[1..].bytes().all(|b| b.is_ascii_digit()));
+    let part = name.rsplit_once('.').is_some_and(|(_, e)| {
+        e.len() == 3 && e.trim_start_matches(['r', 'z']).bytes().all(|b| b.is_ascii_digit()) && e[1..].bytes().all(|b| b.is_ascii_digit())
+    });
     part || [".zip", ".rar", ".7z", ".iso", ".img", ".cab", ".vhd", ".vhdx"].iter().any(|e| name.ends_with(e))
 }
 
@@ -718,7 +763,8 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     if max_depth == 0 && !is_document(&path.to_string_lossy()) {
         return Vec::new();
     }
-    let mut z = Unzip { dir, max_depth, too_deep: false, files: 0, budget: MAX_UNPACKED, passwords: passwords(), tries: 2000, sandbox, bytes, found: Vec::new() };
+    let mut z =
+        Unzip { dir, max_depth, too_deep: false, files: 0, budget: MAX_UNPACKED, passwords: passwords(), tries: 2000, sandbox, bytes, found: Vec::new() };
     if fs::create_dir(&z.dir).is_err() {
         let mut f = Finding::default();
         f.unchecked.push("could not make a temporary folder to look inside it".into());
@@ -738,7 +784,10 @@ fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
     z.found.sort_by(|a, b| b.score.cmp(&a.score));
     // Notes about what could not be checked are kept whatever their score.
     let mut kept = 0;
-    z.found.retain(|f| { kept += 1; kept <= 50 || !f.unchecked.is_empty() });
+    z.found.retain(|f| {
+        kept += 1;
+        kept <= 50 || !f.unchecked.is_empty()
+    });
     z.found
 }
 
@@ -827,7 +876,10 @@ impl Unzip<'_> {
             }
             self.found.extend(Some(f).filter(|f| f.score >= SUSPICIOUS || !f.unchecked.is_empty()));
         }
-        for (reason, mut names) in [("locked with a password, with a program or script inside", all.locked), ("can't be unpacked to check, with a program or script inside", all.unread)] {
+        for (reason, mut names) in [
+            ("locked with a password, with a program or script inside", all.locked),
+            ("can't be unpacked to check, with a program or script inside", all.unread),
+        ] {
             let technique = if reason.starts_with("locked") { "T1027.013" } else { "" };
             if !names.is_empty() {
                 let mut f = Finding { inside: prefix.trim_end_matches(" > ").to_string(), ..Finding::default() };
@@ -974,7 +1026,8 @@ impl Unzip<'_> {
             all.files += 1;
             all.inflated(&entry.name, entry.size, entry.packed);
             // Documents and pictures only get their start checked, unless it is a program's or there are hashes to compare.
-            let start = if !is.known() || is.lure && !is.document && local::lists().bad.is_empty() { archive::read(file, entry, HEADER as usize) } else { None };
+            let start =
+                if !is.known() || is.lure && !is.document && local::lists().bad.is_empty() { archive::read(file, entry, HEADER as usize) } else { None };
             let program = start.as_ref().is_some_and(|d| is_program(d));
             if !is.known() && !program {
                 continue;
@@ -1065,7 +1118,11 @@ impl Unzip<'_> {
                 Ok(data) => data,
                 Err(fault) => {
                     for item in items {
-                        if fault == archive::Fault::Locked { all.lock(&item.name) } else if folder.size <= MAX_FOLDER { all.miss(&item.name) }
+                        if fault == archive::Fault::Locked {
+                            all.lock(&item.name)
+                        } else if folder.size <= MAX_FOLDER {
+                            all.miss(&item.name)
+                        }
                         self.one(all, &item.name, &[], false); // its name may tell enough
                     }
                     continue;
@@ -1096,17 +1153,22 @@ impl Unzip<'_> {
         list.items.iter().filter(|i| i.size < u64::MAX).for_each(|i| all.inflated(&i.name, i.size, i.packed()));
         let copy = self.dir.join("rar");
         // Tried on the smallest locked file, as some can only be tested by unpacking them.
-        let smallest = (0..list.items.len()).filter(|&i| list.items[i].locked && list.items[i].whole && list.items[i].size > 0).min_by_key(|&i| list.items[i].size);
+        let smallest =
+            (0..list.items.len()).filter(|&i| list.items[i].locked && list.items[i].whole && list.items[i].size > 0).min_by_key(|&i| list.items[i].size);
         if let Some(i) = smallest.filter(|_| password.is_none()) {
             password = self.try_passwords(|p| list.opens(file, i, p, &copy).then_some(())).map(|_| self.passwords[0].clone());
         }
         let guessed = password.is_some() && self.guessed();
         let mut room = self.budget;
-        let mut pick: Vec<bool> = list.items.iter().map(|item| {
-            let fits = item.size <= room.min(MAX_ENTRY as u64) && (!item.locked || password.is_some());
-            room -= if fits { item.size } else { 0 };
-            fits
-        }).collect();
+        let mut pick: Vec<bool> = list
+            .items
+            .iter()
+            .map(|item| {
+                let fits = item.size <= room.min(MAX_ENTRY as u64) && (!item.locked || password.is_some());
+                room -= if fits { item.size } else { 0 };
+                fits
+            })
+            .collect();
         // In a solid archive every file needs the ones before it, so one that stays locked blocks the rest.
         if list.solid && list.items.iter().any(|i| i.locked) && password.is_none() {
             pick.fill(false);
@@ -1323,9 +1385,7 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
     // Overlapping rules share a meaning: count each meaning once, at its highest weight. Every big web bundle has light
     // signs, so there they count at most twice, hiding (long lines, eval, base64...) once: alone they never add up to a verdict.
     let add = |f: &mut Finding, weight: u32, why: String, technique: &'static str| {
-        let enough = |f: &Finding| {
-            f.reasons.iter().filter(|r| r.0 == 1).count() >= 2 || hiding(technique) && f.reasons.iter().any(|r| r.0 > 0 && hiding(r.2))
-        };
+        let enough = |f: &Finding| f.reasons.iter().filter(|r| r.0 == 1).count() >= 2 || hiding(technique) && f.reasons.iter().any(|r| r.0 > 0 && hiding(r.2));
         let weight = if web && weight == 1 && enough(f) { 0 } else { weight };
         match f.reasons.iter_mut().find(|(_, r, _)| r.ends_with(why.trim_start_matches("[sandbox] ").trim_start_matches("[decoded] "))) {
             Some(known) if known.0 < weight => *known = (weight, why, technique),
@@ -1406,11 +1466,7 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
             add(&mut f, 3, "encoded with Microsoft's script encoder".into(), "T1027");
         }
 
-        let lang = if POWERSHELL_EXTS.contains(&ext) {
-            Some(Lang::PowerShell)
-        } else {
-            VBSCRIPT_EXTS.contains(&ext).then_some(Lang::VbScript)
-        };
+        let lang = if POWERSHELL_EXTS.contains(&ext) { Some(Lang::PowerShell) } else { VBSCRIPT_EXTS.contains(&ext).then_some(Lang::VbScript) };
         if let Some(lang) = lang {
             // cmd.exe ignores carets: pow^ers^hell
             let readable = if matches!(ext, "bat" | "cmd") { source.replace('^', "") } else { source };
@@ -1454,7 +1510,10 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
         }
 
         // Only JS that hides something, mentions something odd or talks to Windows gets the sandbox.
-        let odd = strong || text.contains("child_process") || f.reasons.iter().any(|r| hiding(r.2) || r.1 == ANTI_VM) || f.reasons.iter().map(|r| r.0).sum::<u32>() >= 2;
+        let odd = strong
+            || text.contains("child_process")
+            || f.reasons.iter().any(|r| hiding(r.2) || r.1 == ANTI_VM)
+            || f.reasons.iter().map(|r| r.0).sum::<u32>() >= 2;
         // Reading cookies and reaching the network is enough to check whether the one goes out through the other.
         let reads_secrets = SECRETS.iter().any(|p| text.contains(p));
         let talks = ["fetch(", "sendbeacon", "new image", "xmlhttprequest", "websocket", "('http", "(\"http", "axios"].iter().any(|p| text.contains(p));
@@ -1526,7 +1585,11 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                         }
                         f.evidence.splice(0..0, lines.iter().map(|line| format!("real PC only: {line}")));
                         // Eleven more JVMs per file: in a scan of thousands of files, that is left for a scan of the file itself.
-                        f.triggers = if BIG_SCAN.load(Relaxed) { vec!["not looked for in a scan this big; scan the file alone to see"] } else { find_triggers(path, file_name, &hidden) };
+                        f.triggers = if BIG_SCAN.load(Relaxed) {
+                            vec!["not looked for in a scan this big; scan the file alone to see"]
+                        } else {
+                            find_triggers(path, file_name, &hidden)
+                        };
                     }
                     f.chain = pc.chain();
                 }
@@ -1726,8 +1789,7 @@ fn find_triggers(path: &Path, file_name: &str, hidden: &[(&'static str, &str)]) 
         let run = Run::read(trace);
         hidden.iter().any(|(what, _)| !run.did(what))
     };
-    let found: Vec<_> =
-        TRAITS.iter().zip(&runs).filter(|(_, run)| run.as_ref().is_ok_and(stops)).map(|(t, _)| t.1).collect();
+    let found: Vec<_> = TRAITS.iter().zip(&runs).filter(|(_, run)| run.as_ref().is_ok_and(stops)).map(|(t, _)| t.1).collect();
     if found.is_empty() { vec!["several sandbox signs together"] } else { found }
 }
 
@@ -1918,8 +1980,7 @@ fn strip_images(text: &str) -> String {
 /// so a PE file must also have "PE\0\0" where its header says.
 fn is_program(buf: &[u8]) -> bool {
     let pe_at = buf.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    buf.starts_with(b"\x7fELF")
-        || buf.starts_with(b"MZ") && pe_at.and_then(|at| buf.get(at..at + 4)) == Some(b"PE\0\0".as_slice())
+    buf.starts_with(b"\x7fELF") || buf.starts_with(b"MZ") && pe_at.and_then(|at| buf.get(at..at + 4)) == Some(b"PE\0\0".as_slice())
 }
 
 /// A dashboard fangscan wrote: the exact template, with only escaped JSON (no "<") in the data slot.
@@ -1968,8 +2029,7 @@ mod tests {
         let dir = temp_dir("flags");
         let bytes = AtomicU64::new(0);
         // Harmless dropper look-alike whose payload only exists after decoding, so "WScript.Shell" is invisible statically.
-        let codes: Vec<String> =
-            "new ActiveXObject('WScript.Shell').Run('calc.exe')".bytes().map(|b| b.to_string()).collect();
+        let codes: Vec<String> = "new ActiveXObject('WScript.Shell').Run('calc.exe')".bytes().map(|b| b.to_string()).collect();
         let dropper = dir.join("invoice.pdf.js");
         fs::write(&dropper, format!("var c=[{}];eval(String.fromCharCode.apply(null,c));", codes.join(","))).unwrap();
         // Smallest PE header: "MZ", the PE offset (0x40) at 0x3c, then "PE\0\0" there.
