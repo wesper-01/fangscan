@@ -1,0 +1,62 @@
+# Builds and tests fangscan on Windows. Uses no real malware: the synthetic tests make their own harmless samples,
+# and the local detection harness reports itself as skipped when its gitignored samples are missing.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The sandbox needs Java's SecurityManager, which exists only in Java 17 to 23.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+          rustc --version
+          java -version
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Build
+        run: cargo build --all-targets --locked
+
+      - name: Clippy
+        # Deny-by-default lints fail the job; style warnings are printed, not hidden.
+        run: cargo clippy --all-targets --locked
+
+      - name: Unit and sandbox tests
+        run: cargo test --locked --bins --lib
+
+      - name: Synthetic end-to-end tests
+        run: cargo test --locked --test synthetic
+
+      - name: Detection harness (skips without local samples)
+        run: cargo test --locked --test harness
+
+      - name: Fuzz smoke run
+        env:
+          FANGSCAN_FUZZ_ITERS: "200"
+        run: cargo test --locked --bin fangscan fuzz -- --nocapture
+
+      - name: Release build
+        run: cargo build --release --locked
