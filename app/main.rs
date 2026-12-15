@@ -77,8 +77,10 @@ struct State {
     hits: Vec<Hit>,
     /// Goes up whenever `hits` changes, so the window knows when to fetch them again.
     version: usize,
-    /// "time|files|dangerous|unsure|title", oldest first.
+    /// "time|files|dangerous|unsure|unchecked|title", oldest first. Lines from before 0.4 have no "unchecked".
     history: Vec<String>,
+    /// What the last finished scan could not fully check, and why: (place, why). Never shown as clean.
+    unchecked: Vec<(String, String)>,
     message: Option<(String, String)>,
     /// Files put back with Undo, and when: for a few seconds they are not new, whatever Windows says.
     returned: HashMap<PathBuf, Instant>,
@@ -222,6 +224,19 @@ fn read_hit(line: &str) -> Option<Hit> {
     Some(Hit { path: parts.next()?.into(), score: parts.next()?.parse().ok()?, json: parts.next()?.into() })
 }
 
+/// "time|files|dangerous|unsure|unchecked|title". Lines written before 0.4 have no "unchecked": it is then 0.
+fn read_history(line: &str) -> Option<([u64; 5], &str)> {
+    let mut p = line.splitn(5, '|');
+    let mut n = [0; 5];
+    for v in &mut n[..4] {
+        *v = p.next()?.parse().ok()?;
+    }
+    let rest = p.next().unwrap_or("");
+    let (unchecked, title) = rest.split_once('|').and_then(|(u, t)| Some((u.parse().ok()?, t))).unwrap_or((0, rest));
+    n[4] = unchecked;
+    Some((n, title))
+}
+
 fn read_hits(file: &Path) -> Vec<Hit> {
     let text = fs::read_to_string(file).unwrap_or_default();
     text.lines().filter_map(read_hit).filter(|h| Path::new(&h.path).exists()).collect()
@@ -349,6 +364,15 @@ impl App {
             }
             s.running = Some(Progress { title: job.title.clone(), ..Progress::default() });
         }
+        let failed = |why: String| {
+            let mut s = self.state();
+            s.running = None;
+            s.unchecked = vec![(job.title.clone(), why)];
+            s.history.push(format!("{}|0|0|0|1|{}", now(), job.title.replace('|', " ")));
+            let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
+            self.save(s);
+            win::refresh();
+        };
         let mut child = match Command::new(&self.scanner)
             .arg("--live")
             .args(&job.paths)
@@ -360,7 +384,10 @@ impl App {
             .spawn()
         {
             Ok(child) => child,
-            Err(_) => return self.state().running = None,
+            Err(e) => {
+                clean();
+                return failed(format!("fangscan could not start its scanner ({e}); nothing was checked"));
+            }
         };
         let out = child.stdout.take().unwrap();
         {
@@ -370,7 +397,7 @@ impl App {
             }
             s.child = Some(child);
         }
-        let (mut hits, mut files) = (Vec::new(), 0);
+        let (mut hits, mut files, mut unchecked) = (Vec::new(), 0, Vec::new());
         for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end();
@@ -384,16 +411,25 @@ impl App {
             } else if let Some(hit) = line.strip_prefix('!').and_then(read_hit) {
                 (p.found, p.worst) = (p.found + 1, p.worst.max(hit.score));
                 hits.push(hit);
+            } else if let Some((at, why)) = line.strip_prefix('?').and_then(|l| l.split_once('|')) {
+                unchecked.push((at.to_string(), why.to_string()));
             }
         }
         clean();
         let mut s = self.state();
+        let mut code = None;
         if let Some(mut child) = s.child.take() {
             drop(s);
-            let _ = child.wait();
+            code = child.wait().ok().map(|e| e.code());
             s = self.state();
         }
         let stopped = stopped(&s);
+        // 0 clean, 1 found something, 3 not everything checked. Anything else: the scanner itself failed, so the files
+        // it had not reached are not known to be clean.
+        if !stopped && !matches!(code, Some(Some(0 | 1 | 3))) {
+            let how = code.flatten().map_or("ended without an exit code".into(), |c| format!("ended with error {c}"));
+            unchecked.push((job.title.clone(), format!("the scanner {how} before finishing; files it had not reached are not known to be clean")));
+        }
         s.running = None;
         let count = |bad: bool| hits.iter().filter(|h| (h.score >= MALWARE) == bad).map(|h| &h.path).collect::<HashSet<_>>().len();
         let (bad, odd) = (count(true), count(false));
@@ -409,10 +445,16 @@ impl App {
         s.decided = decided;
         s.hits.sort_by_key(|h| std::cmp::Reverse(h.score));
         if !stopped {
-            s.history.push(format!("{}|{files}|{bad}|{odd}|{}", now(), job.title.replace('|', " ")));
+            s.history.push(format!("{}|{files}|{bad}|{odd}|{}|{}", now(), unchecked.len(), job.title.replace('|', " ")));
+            s.unchecked = std::mem::take(&mut unchecked);
             let extra = s.history.len().saturating_sub(HISTORY);
             s.history.drain(..extra);
             let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
+        }
+        if let (true, None, Some((at, _))) = (job.new && !stopped, &first, s.unchecked.first()) {
+            let (one, n) = (name_of(at), s.unchecked.len());
+            let title = if n == 1 { format!("Couldn't fully check {one}") } else { format!("Couldn't fully check {n} new files") };
+            s.message = Some((title, "It is not known to be clean. Click to see why.".into()));
         }
         self.save(s);
 
@@ -659,14 +701,14 @@ impl App {
             .iter()
             .enumerate()
             .filter_map(|(i, line)| {
-                let mut p = line.splitn(5, '|');
-                let (time, files, bad, odd) =
-                    (p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?, p.next()?.parse::<u64>().ok()?);
-                (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{}]", json_str(p.next().unwrap_or(""))))
+                let ([time, files, bad, odd, unchecked], title) = read_history(line)?;
+                (time >= since || i >= recent).then(|| format!("[{time},{files},{bad},{odd},{},{unchecked}]", json_str(title)))
             })
             .collect();
+        let unchecked: Vec<String> = s.unchecked.iter().take(200).map(|(at, why)| format!("[{},{}]", json_str(at), json_str(why))).collect();
         format!(
-            r#"{{"shield":"{shield}","stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
+            r#"{{"shield":"{shield}","unchecked":[{}],"stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
+            unchecked.join(","),
             stopped.join(","),
             folders.join(","),
             s.queued,
@@ -685,13 +727,16 @@ impl win::Tray for App {
         let watching = self.watching();
         let s = self.state();
         let waiting = s.hits.iter().map(|h| &h.path).collect::<HashSet<_>>().len();
+        let unsure = s.unchecked.len();
         let text = match waiting {
+            0 if unsure == 1 => "1 file not fully checked".into(),
+            0 if unsure > 1 => format!("{unsure} files not fully checked"),
             0 if watching => "watching for new files".into(),
             0 => "not watching".into(),
             1 => "1 file needs you".into(),
             n => format!("{n} files need you"),
         };
-        let icon = if waiting > 0 {
+        let icon = if waiting > 0 || unsure > 0 {
             win::Icon::Alert
         } else if watching {
             win::Icon::On
@@ -792,5 +837,13 @@ mod tests {
         let h = read_hit(r#"C:\a [1]\it's.js|12|{"path":"x|y"}"#).unwrap();
         assert_eq!((h.path.as_str(), h.score, h.json.as_str()), (r"C:\a [1]\it's.js", 12, r#"{"path":"x|y"}"#));
         assert!(read_hit("nonsense").is_none());
+    }
+
+    #[test]
+    fn history_reads_old_and_new_lines() {
+        assert_eq!(read_history("100|5|1|2|Downloads and Desktop"), Some(([100, 5, 1, 2, 0], "Downloads and Desktop")));
+        assert_eq!(read_history("100|5|0|0|3|a|b"), Some(([100, 5, 0, 0, 3], "a|b")));
+        assert_eq!(read_history("100|5|0|0|x|y"), Some(([100, 5, 0, 0, 0], "x|y")));
+        assert!(read_history("garbage").is_none());
     }
 }
