@@ -963,6 +963,11 @@ mod tests {
     /// Java's single-file launcher runs tests/probe/Probe.java: each action tries one thing a sample might want, and
     /// prints what happened. The same action is run uncontained first where that proves the probe could do it.
     fn probe(contained: bool, args: &[&str], memory: usize, cpu: Duration) -> String {
+        // Match the production setup: sandbox() grants the AppContainer access to the selected Java runtime and
+        // classpath before spawn. Hosted CI keeps Java under hostedtoolcache, which is not readable by default.
+        if contained {
+            crate::sandbox().expect("these tests need the Java sandbox");
+        }
         let source = probe_source();
         let java = java();
         let mut all: Vec<&OsStr> = vec![OsStr::new("-Xmx2g"), OsStr::new("-XX:-UsePerfData"), OsStr::new("-XX:ErrorFile=NUL"), source.as_os_str()];
