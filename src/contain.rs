@@ -1160,6 +1160,7 @@ mod tests {
 
     #[test]
     fn a_killed_sandbox_keeps_nothing() {
+        crate::sandbox().expect("these tests need the Java sandbox"); // lets the sandbox read Java, as in a real scan
         let java = java();
         let args = [OsStr::new("-XX:-UsePerfData"), OsStr::new("-cp"), probe_classes().as_os_str(), OsStr::new("Probe"), OsStr::new("spin")];
         let run = spawn(&java, &args, MEMORY_LIMIT, CPU_LIMIT).unwrap();
