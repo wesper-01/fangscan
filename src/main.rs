@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use unhide::{Lang, unhide};
+use unhide::{Lang, is_program, unhide};
 
 /// (lowercase pattern, weight, meaning, MITRE ATT&CK technique or ""). Matched against script text and sandbox traces.
 type Rule = (&'static str, u32, &'static str, &'static str);
@@ -2022,13 +2022,6 @@ fn strip_images(text: &str) -> String {
             if image { &piece[run.len()..] } else { piece }
         })
         .collect()
-}
-
-/// A Windows (PE) or Linux (ELF) program, by its header. "MZ" alone also starts plenty of ordinary text,
-/// so a PE file must also have "PE\0\0" where its header says.
-fn is_program(buf: &[u8]) -> bool {
-    let pe_at = buf.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    buf.starts_with(b"\x7fELF") || buf.starts_with(b"MZ") && pe_at.and_then(|at| buf.get(at..at + 4)) == Some(b"PE\0\0".as_slice())
 }
 
 /// A dashboard fangscan wrote: the exact template, with only escaped JSON (no "<") in the data slot.

@@ -314,7 +314,7 @@ pub fn hidden_programs(data: &[u8]) -> Vec<Vec<u8>> {
                 let Some(start) = start else { continue };
                 let program: Vec<u8> = (start..data.len()).map(open).collect();
                 // A key of 4 bytes also fits as one of 8, 12...
-                if crate::is_program(&program) && !found.contains(&program) {
+                if crate::unhide::is_program(&program) && !found.contains(&program) {
                     found.push(program);
                 }
                 if found.len() >= 3 {

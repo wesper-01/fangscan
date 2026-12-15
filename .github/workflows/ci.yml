@@ -60,3 +60,42 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+  # Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers in fuzz/. A short run on every push: it finds
+  # shallow bugs, and proves nothing about bugs deeper than two minutes per target reach. Nightly and MSVC are used
+  # here only; fangscan itself builds on stable.
+  fuzz:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      FUZZ_TOOLCHAIN: nightly-2026-12-01-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Nightly toolchain and cargo-fuzz
+        shell: bash
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          cargo +"$FUZZ_TOOLCHAIN" install cargo-fuzz --version 0.13.1 --locked
+          rustc +"$FUZZ_TOOLCHAIN" --version
+
+      - name: Seeds from the clean samples
+        shell: bash
+        run: |
+          mkdir -p fuzz/corpus/archive fuzz/corpus/script fuzz/corpus/decompress
+          cp harness/clean/*.{zip,7z,rar,cab,iso,docx,xlsx,xlsm}.sample fuzz/corpus/archive/
+          cp harness/clean/*.{ps1,vbs,bat}.sample fuzz/corpus/script/
+
+      - name: Fuzz each target for two minutes
+        shell: bash
+        working-directory: fuzz
+        run: |
+          for target in decompress archive script; do
+            echo "::group::$target"
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run "$target" --sanitizer none "corpus/$target" -- \
+              -max_total_time=120 -seed=1 -timeout=20 -rss_limit_mb=2048 -print_final_stats=1
+            echo "::endgroup::"
+          done

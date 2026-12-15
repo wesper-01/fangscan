@@ -1,0 +1,47 @@
+# Coverage-guided fuzzing of fangscan's parsers with cargo-fuzz (libFuzzer). Needs nightly Rust and, on Windows, the
+# MSVC toolchain; the rest of fangscan stays on stable. See docs/TESTING.md, "Coverage-guided fuzzing".
+[package]
+name = "fangscan-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.10"
+
+# The parsers themselves: fangscan's own source files, compiled here as a library (src/lib.rs).
+[lib]
+name = "parsers"
+path = "src/lib.rs"
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive"
+path = "fuzz_targets/archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "script"
+path = "fuzz_targets/script.rs"
+test = false
+doc = false
+bench = false
+
+# Not part of the fangscan package above it.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+overflow-checks = true

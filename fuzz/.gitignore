@@ -1,0 +1,5 @@
+# Made by cargo-fuzz runs: large, and never committed (seeds are copied from harness/clean at run time).
+/target/
+/corpus/
+/artifacts/
+/coverage/

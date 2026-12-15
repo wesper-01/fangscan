@@ -4,6 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+/// A Windows (PE) or Linux (ELF) program, by its header. "MZ" alone also starts plenty of ordinary text,
+/// so a PE file must also have "PE\0\0" where its header says.
+pub fn is_program(buf: &[u8]) -> bool {
+    let pe_at = buf.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    buf.starts_with(b"\x7fELF") || buf.starts_with(b"MZ") && pe_at.and_then(|at| buf.get(at..at + 4)) == Some(b"PE\0\0".as_slice())
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lang {
     PowerShell,
@@ -220,7 +227,7 @@ impl Unhider<'_> {
         if !self.spend(bytes.len()) {
             return false;
         }
-        if crate::is_program(bytes) {
+        if is_program(bytes) {
             self.program(bytes);
             return true;
         }
@@ -253,7 +260,7 @@ impl Unhider<'_> {
         if !self.spend(bytes.len()) {
             return false;
         }
-        let program = crate::is_program(bytes);
+        let program = is_program(bytes);
         if program {
             self.program(bytes);
         }
