@@ -142,18 +142,32 @@ fn profile() -> io::Result<&'static Profile> {
     PROFILE_.get_or_init(make_profile).as_ref().map_err(|e| io::Error::other(e.clone()))
 }
 
+/// Uses the profile as it is when its folder exists. CreateAppContainerProfile is called only when it does not: called
+/// while another scan is at work, it can rebuild the folder (seen when the caller's LOCALAPPDATA differs), deleting
+/// the samples that scan handed to its sandbox.
 fn make_profile() -> Result<Profile, String> {
     let name = wide(OsStr::new(PROFILE));
     let mut sid = null_mut();
-    // SAFETY: the strings are NUL-terminated and outlive the call; no capabilities are passed.
-    let mut hr = unsafe { CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut sid) };
-    if hr == ALREADY_EXISTS {
-        // SAFETY: as above.
-        hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
-    }
+    // SAFETY: the name is NUL-terminated; the SID is kept for the life of the process.
+    let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
     if hr != 0 || sid.is_null() {
+        return Err(format!("could not name the sandbox's AppContainer (error {hr:#x})"));
+    }
+    if let Some(folder) = folder_of(sid).filter(|f| f.is_dir()) {
+        return Ok(Profile { sid, folder });
+    }
+    let mut made = null_mut();
+    // SAFETY: the strings are NUL-terminated and outlive the call; no capabilities are passed. The SID it returns is
+    // the one derived above, and is not needed.
+    let hr = unsafe { CreateAppContainerProfile(name.as_ptr(), name.as_ptr(), name.as_ptr(), null(), 0, &mut made) };
+    if hr != 0 && hr != ALREADY_EXISTS {
         return Err(format!("could not make the sandbox's AppContainer (error {hr:#x})"));
     }
+    let folder = folder_of(sid).ok_or("could not find the sandbox's AppContainer folder")?;
+    Ok(Profile { sid, folder })
+}
+
+fn folder_of(sid: *mut c_void) -> Option<PathBuf> {
     let mut text = null_mut();
     let mut path = null_mut();
     // SAFETY: `sid` is valid; both outputs are freed below with the allocator each API names.
@@ -164,8 +178,7 @@ fn make_profile() -> Result<Profile, String> {
         LocalFree(text.cast());
         CoTaskMemFree(path.cast());
     }
-    let folder = folder.ok_or("could not find the sandbox's AppContainer folder")?;
-    Ok(Profile { sid, folder })
+    folder
 }
 
 /// The folder the sandbox process may read and write: everything it needs to read that is not granted to it with
@@ -175,19 +188,41 @@ pub fn folder() -> io::Result<&'static Path> {
 }
 
 /// Lets the sandbox read `path`, and everything under it if it is a folder. Only for fangscan's own files.
+/// A path that already lets it read is left alone: rewriting a folder's permissions makes Windows rewrite every file
+/// under it, and a scan running at the same time may then fail to read them.
 pub fn grant_read(path: &Path) -> io::Result<()> {
     let sid = profile()?.sid;
     let name = wide(path.as_os_str());
+    let folder = path.is_dir();
     let access = ExplicitAccess {
-        permissions: 0x0012_00A9, // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
-        mode: 1,                  // GRANT_ACCESS
-        inheritance: if path.is_dir() { 3 } else { 0 },
+        permissions: READ,
+        mode: 1, // GRANT_ACCESS
+        inheritance: if folder { INHERIT } else { 0 },
         trustee: Trustee { multiple: null_mut(), operation: 0, form: 0, kind: 0, name: sid },
     };
+    // One scan at a time looks and grants; the others then find it done.
+    // SAFETY: a constant, NUL-terminated name; the handle is closed by Handle's drop.
+    let lock = Handle(unsafe { CreateMutexW(null(), 0, wide(OsStr::new("Local\\fangscan-sandbox-grant")).as_ptr()) });
+    // SAFETY: the handle is open, or null, which the wait refuses; an abandoned mutex (0x80) is still ours.
+    if lock.0.is_null() || !matches!(unsafe { WaitForSingleObject(lock.0, 60_000) }, 0 | 0x80) {
+        return Err(failed("CreateMutexW"));
+    }
+    struct Release<'a>(&'a Handle);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            // SAFETY: this thread holds the mutex.
+            unsafe { ReleaseMutex(self.0.0) };
+        }
+    }
+    let _held = Release(&lock);
     let (mut dacl, mut descriptor, mut new) = (null_mut(), null_mut(), null_mut());
     // SAFETY: `name` is NUL-terminated; the descriptor and the new ACL are freed below with LocalFree, as documented.
     let error = unsafe {
         let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
+        if error == 0 && allows(dacl, sid, folder) {
+            LocalFree(descriptor);
+            return Ok(());
+        }
         if error == 0 {
             error = SetEntriesInAclW(1, &access, dacl, &mut new);
         }
@@ -201,19 +236,65 @@ pub fn grant_read(path: &Path) -> io::Result<()> {
     if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error as i32)) }
 }
 
+const READ: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
+const INHERIT: u32 = 3; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+
+/// Whether `dacl` already lets the sandbox (its own SID, or ALL APPLICATION PACKAGES) read, and for a folder, read
+/// what is in it. Deny entries are not looked at: if one blocks it, the sandbox fails to start, and says so.
+///
+/// SAFETY: `dacl` is null or a valid ACL, and `sid` a valid SID.
+unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
+    if dacl.is_null() {
+        return true; // no DACL: everyone has full access
+    }
+    let mut packages = null_mut();
+    // SAFETY: a constant, NUL-terminated SID string; the SID is freed below.
+    if unsafe { ConvertStringSidToSidW(wide(OsStr::new("S-1-15-2-1")).as_ptr(), &mut packages) } == 0 {
+        return false;
+    }
+    // SAFETY: an ACL starts with its revision (u8), a pad byte, its size (u16) and its entry count (u16).
+    let count = unsafe { dacl.cast::<u16>().add(2).read_unaligned() };
+    let found = (0..count as u32).any(|i| {
+        let mut ace: *mut u8 = null_mut();
+        // SAFETY: `i` is below the entry count; an ACCESS_ALLOWED_ACE is type (u8), flags (u8), size (u16),
+        // mask (u32), then the SID.
+        unsafe {
+            if GetAce(dacl, i, (&raw mut ace).cast()) == 0 || *ace != 0 {
+                return false;
+            }
+            let (flags, mask) = (*ace.add(1) as u32, ace.add(4).cast::<u32>().read_unaligned());
+            let who = ace.add(8).cast::<c_void>();
+            mask & READ == READ && flags & 8 == 0 && (!folder || flags & INHERIT == INHERIT) && (EqualSid(who, sid) != 0 || EqualSid(who, packages) != 0)
+        }
+    });
+    // SAFETY: allocated by ConvertStringSidToSidW.
+    unsafe { LocalFree(packages) };
+    found
+}
+
 /// Starts `program` with `args` in the sandbox's AppContainer and a new job with the limits above, or not at all.
-/// Its working folder is the container's folder; its environment holds only SystemRoot, and LOCALAPPDATA, TEMP and TMP set to that folder
-/// (Windows refuses to start an AppContainer process without LOCALAPPDATA).
+/// Its working folder is the container's folder; its environment holds only SystemRoot, and LOCALAPPDATA, TEMP and TMP
+/// set to that folder (Windows refuses to start an AppContainer process without LOCALAPPDATA).
 pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
-    let profile = profile()?;
-    let job = job(memory, cpu)?;
+    start(program, args, memory, cpu, Some(profile()?))
+}
+
+/// Starts fangscan's parser worker in a job of its own: its memory and CPU time are capped, it dies with fangscan, and
+/// it inherits only its two pipes. It is NOT in an AppContainer: it reads the files being scanned as the user does, and
+/// starts the JavaScript sandbox (and tar.exe for RAR), so it may start processes; each sandbox has its own walls.
+pub fn spawn_worker(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
+    start(program, args, memory, cpu, None)
+}
+
+fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, container: Option<&Profile>) -> io::Result<Contained> {
+    let job = job(memory, cpu, container.is_some())?;
     let mut line = Vec::new();
     for arg in std::iter::once(program.as_os_str()).chain(args.iter().copied()) {
         quote(arg, &mut line)?;
         line.push(b' ' as u16);
     }
     line.push(0);
-    let temp = profile.folder.as_os_str();
+    let temp = container.map_or(OsStr::new(""), |p| p.folder.as_os_str());
     let mut environment = Vec::new();
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     for (key, value) in [("LOCALAPPDATA", temp), ("SystemRoot", root.as_os_str()), ("TEMP", temp), ("TMP", temp)] {
@@ -230,7 +311,7 @@ pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> i
     let (child_in, parent_in) = pipe(true)?;
     let (parent_out, child_out) = pipe(false)?;
     let mut inherit = [child_in.0, child_out.0];
-    let mut capabilities = SecurityCapabilities { sid: profile.sid, capabilities: null_mut(), count: 0, reserved: 0 };
+    let mut capabilities = SecurityCapabilities { sid: container.map_or(null_mut(), |p| p.sid), capabilities: null_mut(), count: 0, reserved: 0 };
     let mut policy = CHILD_PROCESS_RESTRICTED;
     let mut size = 0;
     // SAFETY: the first call only asks for the size of a list of three attributes.
@@ -246,17 +327,18 @@ pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> i
     let attributes = Attributes(list.as_mut_ptr().cast());
     // SAFETY: see above; each value has the size and type its attribute documents.
     let set = unsafe {
-        UpdateProcThreadAttribute(
-            attributes.0,
-            0,
-            ATTRIBUTE_SECURITY_CAPABILITIES,
-            (&raw mut capabilities).cast(),
-            size_of::<SecurityCapabilities>(),
-            null_mut(),
-            null(),
-        ) != 0
-            && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_HANDLE_LIST, inherit.as_mut_ptr().cast(), size_of_val(&inherit), null_mut(), null()) != 0
-            && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_CHILD_PROCESS_POLICY, (&raw mut policy).cast(), 4, null_mut(), null()) != 0
+        UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_HANDLE_LIST, inherit.as_mut_ptr().cast(), size_of_val(&inherit), null_mut(), null()) != 0
+            && (container.is_none()
+                || UpdateProcThreadAttribute(
+                    attributes.0,
+                    0,
+                    ATTRIBUTE_SECURITY_CAPABILITIES,
+                    (&raw mut capabilities).cast(),
+                    size_of::<SecurityCapabilities>(),
+                    null_mut(),
+                    null(),
+                ) != 0
+                    && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_CHILD_PROCESS_POLICY, (&raw mut policy).cast(), 4, null_mut(), null()) != 0)
     };
     if !set {
         return Err(failed("UpdateProcThreadAttribute"));
@@ -270,9 +352,9 @@ pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> i
     let mut info = ProcessInformation::default();
     let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS;
     // SAFETY: every pointer is valid and NUL-terminated where required; `line` is writable, as CreateProcessW needs.
-    let created = unsafe {
-        CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, flags, environment.as_ptr().cast(), folder.as_ptr(), &raw const startup.info, &mut info)
-    };
+    // The worker keeps fangscan's own environment and folder (it needs FANGSCAN_PASSWORD, %LOCALAPPDATA% and %TEMP%).
+    let (environment, folder) = if container.is_some() { (environment.as_ptr().cast(), folder.as_ptr()) } else { (null(), null()) };
+    let created = unsafe { CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, flags, environment, folder, &raw const startup.info, &mut info) };
     if created == 0 {
         return Err(failed("CreateProcessW"));
     }
@@ -289,7 +371,7 @@ pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> i
     // SAFETY: both handles are open.
     let joined = unsafe { AssignProcessToJobObject(contained.job.0, contained.process.0) } != 0;
     let error = io::Error::last_os_error();
-    let walled = joined && is_app_container(&contained.process);
+    let walled = joined && (container.is_none() || is_app_container(&contained.process));
     // SAFETY: the thread handle is open; resumed only once both walls are confirmed.
     if !walled || unsafe { ResumeThread(thread.0) } == u32::MAX {
         // SAFETY: a suspended process that never ran; the job may not hold it, so it is ended by its own handle.
@@ -329,14 +411,16 @@ fn pipe(child_reads: bool) -> io::Result<(Handle, Handle)> {
     Ok((read, write))
 }
 
-fn job(memory: usize, cpu: Duration) -> io::Result<Handle> {
+/// `one`: the job holds only the process it was made for, with no access to the desktop. Without it (the worker), its
+/// children may run, and it has no UI limits: Windows will not nest a job (the JavaScript sandbox's) inside one that has them.
+fn job(memory: usize, cpu: Duration, one: bool) -> io::Result<Handle> {
     // SAFETY: no name and no security attributes: a private job.
     let job = Handle(unsafe { CreateJobObjectW(null(), null()) });
     if job.0.is_null() {
         return Err(failed("CreateJobObjectW"));
     }
     let mut limits = ExtendedLimits::default();
-    limits.basic.flags = PROCESS_TIME | ACTIVE_PROCESS | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE;
+    limits.basic.flags = PROCESS_TIME | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE | if one { ACTIVE_PROCESS } else { 0 };
     limits.basic.process_time = (cpu.as_nanos() / 100) as i64;
     limits.basic.active_processes = 1;
     limits.process_memory = memory;
@@ -344,7 +428,7 @@ fn job(memory: usize, cpu: Duration) -> io::Result<Handle> {
     // SAFETY: each pointer is to the struct its class asks for, and lives for the call.
     let set = unsafe {
         SetInformationJobObject(job.0, EXTENDED_LIMITS, (&raw const limits).cast(), size_of::<ExtendedLimits>() as u32) != 0
-            && SetInformationJobObject(job.0, UI_RESTRICTIONS, (&raw const ui).cast(), 4) != 0
+            && (!one || SetInformationJobObject(job.0, UI_RESTRICTIONS, (&raw const ui).cast(), 4) != 0)
     };
     if !set {
         return Err(failed("SetInformationJobObject"));
@@ -563,6 +647,8 @@ unsafe extern "system" {
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    fn CreateMutexW(attributes: *const c_void, owned: i32, name: *const u16) -> *mut c_void;
+    fn ReleaseMutex(mutex: *mut c_void) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -570,6 +656,9 @@ unsafe extern "system" {
     fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
     fn GetTokenInformation(token: *mut c_void, class: i32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
     fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
+    fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut c_void) -> i32;
+    fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
+    fn EqualSid(a: *mut c_void, b: *mut c_void) -> i32;
     fn GetNamedSecurityInfoW(
         name: *const u16,
         kind: u32,
@@ -722,6 +811,28 @@ mod tests {
         let start = Instant::now();
         let out = probe(true, &["spin"], MEMORY_LIMIT, Duration::from_secs(3));
         assert!(out.contains("probe started") && start.elapsed() < Duration::from_secs(30), "{out}");
+    }
+
+    #[test]
+    fn a_grant_is_made_once_and_then_seen() {
+        let dir = std::env::temp_dir().join(format!("fangscan-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let seen = || {
+            let name = wide(dir.as_os_str());
+            let (mut dacl, mut descriptor) = (null_mut(), null_mut());
+            // SAFETY: as in grant_read.
+            unsafe {
+                assert_eq!(GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor), 0);
+                let found = allows(dacl, profile().unwrap().sid, true);
+                LocalFree(descriptor);
+                found
+            }
+        };
+        assert!(!seen(), "a new folder in TEMP is not readable by the sandbox");
+        grant_read(&dir).unwrap();
+        assert!(seen());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

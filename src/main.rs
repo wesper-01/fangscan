@@ -21,6 +21,7 @@ mod sevenzip;
 mod shield;
 mod unhide;
 mod unrar;
+mod worker;
 
 use json::json_str;
 use std::collections::BTreeSet;
@@ -349,6 +350,10 @@ const THOROUGH: usize = 2000;
 /// The files the user asked about by name.
 static ASKED: OnceLock<Vec<PathBuf>> = OnceLock::new();
 static BIG_SCAN: AtomicBool = AtomicBool::new(false);
+/// In a parser worker: whether the person asked about the file being checked now (ASKED is for the scanner itself).
+static ASKED_NOW: AtomicBool = AtomicBool::new(false);
+/// What stands in for the triggers of an evasive script in a big scan.
+const NOT_LOOKED_FOR: &str = "not looked for in a scan this big; scan the file alone to see";
 const SANDBOX_TIMEOUT: Duration = Duration::from_secs(20);
 const SUSPICIOUS: u32 = 3;
 const MALWARE: u32 = 5;
@@ -457,6 +462,9 @@ fn main() {
         println!(r#"{{"malware":{MALWARE},"evasive":{},"techniques":{{{}}}}}"#, json_str(EVASIVE), techniques_json());
         return;
     }
+    if all.first().is_some_and(|a| a == "--worker") {
+        return worker::serve(); // started by the scanner itself, for archives and documents
+    }
     if all.first().is_some_and(|a| a == "--shield") {
         return shield::serve(); // started by the add-on that Windows loads into PowerShell
     }
@@ -512,6 +520,8 @@ fn main() {
     thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
+                // Archives and documents, where the riskiest parsers are, are checked in a process of their own.
+                let mut parser = None;
                 while let Some(path) = files.get(next.fetch_add(1, Relaxed)) {
                     if live {
                         // `next` runs past the end by one per worker.
@@ -522,26 +532,12 @@ fn main() {
                             json_str(&path.file_name().unwrap_or_default().to_string_lossy())
                         );
                     }
-                    // One crafted file must not end the whole scan. This is no substitute for running the parsers in a
-                    // process of their own (see docs/THREAT-MODEL.md), but it turns a panic into a report.
-                    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut hits: Vec<Finding> = scan_file(path, sandbox, &bytes).into_iter().collect();
-                        if is_archive(&path.to_string_lossy()) || is_document(&path.to_string_lossy()) {
-                            for more in scan_zip(path, sandbox, &bytes) {
-                                // What its name and its contents say about a file belongs together.
-                                match hits.iter_mut().find(|f| f.path == more.path && f.inside == more.inside) {
-                                    Some(f) => f.merge(more),
-                                    None => hits.push(more),
-                                }
-                            }
-                        }
-                        hits
-                    }));
-                    let mut hits = checked.unwrap_or_else(|_| {
-                        let mut f = Finding { path: path.clone(), ..Finding::default() };
-                        f.unchecked.push("internal error while reading it (a parser failed); nothing about it is known".into());
-                        vec![f]
-                    });
+                    let name = path.to_string_lossy();
+                    let mut hits = if is_archive(&name) || is_document(&name) {
+                        worker::check(&mut parser, path, sandbox, first_part(path), &bytes)
+                    } else {
+                        check(path, sandbox, false, &bytes)
+                    };
                     let notes: Vec<(String, String)> = hits.iter().flat_map(|f| f.unchecked.iter().map(|why| (f.place(), why.clone()))).collect();
                     if live {
                         // Path and why, split by a character no Windows path can contain.
@@ -745,14 +741,39 @@ fn is_document(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, e)| DOCUMENT_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Everything suspicious inside an archive.
-fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
-    // A split archive is checked once, whichever of its parts comes first.
+/// Everything fangscan looks at in one file: its name, its contents and, with `unpack`, what is inside it. One crafted
+/// file must not end the whole scan: a parser that panics becomes a note that the file was not checked.
+fn check(path: &Path, sandbox: bool, unpack: bool, bytes: &AtomicU64) -> Vec<Finding> {
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut hits: Vec<Finding> = scan_file(path, sandbox, bytes).into_iter().collect();
+        if unpack {
+            for more in scan_zip(path, sandbox, bytes) {
+                // What its name and its contents say about a file belongs together.
+                match hits.iter_mut().find(|f| f.path == more.path && f.inside == more.inside) {
+                    Some(f) => f.merge(more),
+                    None => hits.push(more),
+                }
+            }
+        }
+        hits
+    }));
+    checked.unwrap_or_else(|_| {
+        let mut f = Finding { path: path.to_path_buf(), ..Finding::default() };
+        f.unchecked.push("internal error while reading it (a parser failed); nothing about it is known".into());
+        vec![f]
+    })
+}
+
+/// Whether to look inside this archive or document: a split archive is checked once, whichever of its parts comes first.
+fn first_part(path: &Path) -> bool {
     let parts = archive::parts(path);
     static DONE: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    if parts.len() > 1 && !lock(&DONE).insert(parts[0].clone()) {
-        return Vec::new();
-    }
+    parts.len() <= 1 || lock(&DONE).insert(parts[0].clone())
+}
+
+/// Everything suspicious inside an archive.
+fn scan_zip(path: &Path, sandbox: bool, bytes: &AtomicU64) -> Vec<Finding> {
+    let parts = archive::parts(path);
     // People know a split ZIP by its last part, and the others by their first.
     let path = parts.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))).unwrap_or(&parts[0]).as_path();
     static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -918,7 +939,7 @@ impl Unzip<'_> {
                     let seen = self.try_passwords(|p| pdf::look(&data, p).ok());
                     guessed = seen.is_some() && self.guessed();
                     // Banks and doctors send these every day. So only someone who asks about this very file hears of it.
-                    locked = seen.is_none() && all.depth == 1 && ASKED.get().is_some_and(|a| a.iter().any(|a| a == path));
+                    locked = seen.is_none() && all.depth == 1 && asked(path);
                     seen
                 }
                 seen => seen.ok(),
@@ -1593,11 +1614,7 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                         }
                         f.evidence.splice(0..0, lines.iter().map(|line| format!("real PC only: {line}")));
                         // Eleven more JVMs per file: in a scan of thousands of files, that is left for a scan of the file itself.
-                        f.triggers = if BIG_SCAN.load(Relaxed) {
-                            vec!["not looked for in a scan this big; scan the file alone to see"]
-                        } else {
-                            find_triggers(path, file_name, &hidden)
-                        };
+                        f.triggers = if BIG_SCAN.load(Relaxed) { vec![NOT_LOOKED_FOR] } else { find_triggers(path, file_name, &hidden) };
                     }
                     f.chain = pc.chain();
                 }
@@ -1831,6 +1848,11 @@ fn indicators(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Whether the person named this very file when they started the scan.
+fn asked(path: &Path) -> bool {
+    ASKED_NOW.load(Relaxed) || ASKED.get().is_some_and(|a| a.iter().any(|a| a == path))
+}
+
 /// Whether the file is on the user's own list of malware hashes, %LOCALAPPDATA%\fangscan\known-bad.txt, if there is one.
 /// shortcut: files over 128 MB are not hashed, to keep memory low; hash them in pieces if such samples matter.
 fn known_bad(path: &Path, data: Option<&[u8]>, ext: &str, program: bool) -> bool {
@@ -1896,7 +1918,7 @@ fn sandbox() -> Option<&'static Sandbox> {
         .as_ref()
 }
 
-/// Waits for a free sandbox slot: each JVM may use 256 MB, so only half as many run as there are CPU cores.
+/// Waits for a free sandbox slot (see `worker::slots`).
 fn slot() -> impl Drop {
     static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
     struct Slot;
@@ -1906,7 +1928,7 @@ fn slot() -> impl Drop {
             RUNNING.1.notify_one();
         }
     }
-    let max = thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(2));
+    let max = if worker::IS_WORKER.load(Relaxed) { 1 } else { worker::slots() };
     *RUNNING.1.wait_while(lock(&RUNNING.0), |n| *n >= max).unwrap_or_else(|e| e.into_inner()) += 1;
     Slot
 }

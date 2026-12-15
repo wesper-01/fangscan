@@ -22,10 +22,14 @@ struct Scan {
 }
 
 fn scan(dir: &Path, sandbox: bool) -> Scan {
+    scan_with(dir, sandbox, &[])
+}
+
+fn scan_with(dir: &Path, sandbox: bool, vars: &[(&str, &str)]) -> Scan {
     let home = dir.with_extension("home");
     fs::create_dir_all(home.join("fangscan")).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_fangscan"));
-    command.arg(dir).env("LOCALAPPDATA", &home).env_remove("FANGSCAN_PASSWORD");
+    command.arg(dir).env("LOCALAPPDATA", &home).env_remove("FANGSCAN_PASSWORD").envs(vars.iter().copied());
     if !sandbox {
         // No Java on the PATH: JavaScript gets static checks only.
         command.env("PATH", "");
@@ -257,6 +261,35 @@ fn sandbox_attacks_are_contained_and_reported() {
     let reasons = scan.reasons(&dir.join("escape.js"));
     assert!(reasons.contains("[sandbox] runs shell commands"), "{}", scan.text);
     assert!(reasons.contains("reached for Java, which the sandbox does not have (blocked)"), "{}", scan.text);
+}
+
+#[test]
+fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
+    // Test builds of the worker misbehave on purpose for files named fangscan-worker-<fault>; release builds can't.
+    if !cfg!(debug_assertions) {
+        eprintln!("NOT RUN: the worker's test faults exist only in debug builds");
+        return;
+    }
+    let dir = fresh("worker");
+    let faults = ["crash", "hang", "garbage", "huge", "deep", "elsewhere", "label", "clean"];
+    for fault in faults {
+        fs::write(dir.join(format!("fangscan-worker-{fault}.zip")), zip(&[("readme.txt", b"hello")])).unwrap();
+    }
+    // Checked after the failures, by a new worker: a dropper inside must still be found.
+    fs::write(dir.join("zz-after.zip"), zip(&[("invoice.js", dropper().as_bytes())])).unwrap();
+    let started = std::time::Instant::now();
+    let scan = scan_with(&dir, true, &[("FANGSCAN_WORKER_TIMEOUT", "3")]);
+    for fault in &faults[..faults.len() - 1] {
+        let file = dir.join(format!("fangscan-worker-{fault}.zip"));
+        assert!(scan.unchecked(&file), "{fault}: not reported as not fully checked:\n{}", scan.text);
+        assert_eq!(scan.verdict(&file), "clean", "{fault}: {}", scan.text);
+    }
+    // A worker that answers "nothing found" is believed: the worker can hide things; see docs/THREAT-MODEL.md.
+    assert!(!scan.unchecked(&dir.join("fangscan-worker-clean.zip")), "{}", scan.text);
+    assert_eq!(scan.verdict(&dir.join("zz-after.zip")), "LIKELY MALWARE", "{}", scan.text);
+    assert!(scan.text.contains("took longer than 3 s"), "{}", scan.text);
+    assert!(started.elapsed() < std::time::Duration::from_secs(120), "a hung worker held up the scan");
+    assert_eq!(scan.code, 1, "{}", scan.text);
 }
 
 #[test]
