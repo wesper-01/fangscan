@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 238" role="img" aria-label="A damaged file, one that couldn't be read and one that ran out of time are called not fully checked, never all clear">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="238" rx="4" fill="#0a0d0c"/>
+<path d="M62 50h74l22 22v102h-96z" fill="#1c2421"/>
+<path d="M136 50v22h22z" fill="#64756d"/>
+<rect x="76" y="92" width="60" height="5" rx="0" fill="#64756d"/>
+<rect x="76" y="106" width="68" height="5" rx="0" fill="#64756d"/>
+<path d="M62 134l22-12 18 18 22-20 34 16" fill="none" stroke="#0a0d0c" stroke-width="9"/>
+<path d="M62 134l22-12 18 18 22-20 34 16" fill="none" stroke="#ff5247" stroke-width="2"/>
+<path d="M262 50h74l22 22v102h-96z" fill="#1c2421"/>
+<path d="M336 50v22h22z" fill="#64756d"/>
+<path d="M297 114V104a13 13 0 0 1 26 0V114" fill="none" stroke="#eef4f1" stroke-width="5"/>
+<rect x="288" y="114" width="44" height="34" rx="4" fill="#eef4f1"/>
+<circle cx="310" cy="128" r="4" fill="#05130c"/>
+<rect x="308.5" y="130" width="3" height="9" rx="0" fill="#05130c"/>
+<circle cx="510" cy="112" r="60" fill="#1c2421" stroke="#64756d" stroke-width="3"/>
+<path d="M510 112V70M510 112l26 18" fill="none" stroke="#eef4f1" stroke-width="5"/>
+<rect x="504" y="40" width="12" height="12" rx="0" fill="#64756d"/>
+<text x="110" y="208" fill="#eef4f1" font-size="17" text-anchor="middle">Damaged</text>
+<text x="310" y="208" fill="#eef4f1" font-size="17" text-anchor="middle">Couldn't be read</text>
+<text x="510" y="208" fill="#eef4f1" font-size="17" text-anchor="middle">Ran out of time</text>
+<path d="M592 112H642" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M641 106v12l9-6z" fill="#64756d"/>
+<rect x="650" y="40" width="280" height="82" rx="4" fill="#0a0d0c" stroke="#eef4f1"/>
+<text x="674" y="78" fill="#eef4f1" font-size="21" class="h">Not fully checked</text>
+<text x="674" y="105" fill="#bcc8c2" font-size="16">and the reason why</text>
+<rect x="650" y="138" width="280" height="62" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="674" y="177" fill="#93a19a" font-size="21" class="h">All clear</text>
+<path d="M886 159l20 20M906 159l-20 20" fill="none" stroke="#ff5247" stroke-width="4"/>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="Understand the code: Architecture">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="22" y="22" width="36" height="26" rx="0" fill="#14e07e"/>
+<rect x="80" y="22" width="36" height="26" rx="0" fill="#64756d"/>
+<rect x="51" y="70" width="36" height="26" rx="0" fill="#64756d"/>
+<path d="M58 35h22M69 35v35" fill="none" stroke="#64756d" stroke-width="2"/>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">Understand the code</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">Architecture</text>
+</svg>

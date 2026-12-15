@@ -15,7 +15,7 @@ const duration = s => s >= 3600 ? Math.floor(s / 3600) + " h " + Math.round(s % 
 
 const isEvasive = f => f.reasons.some(r => r[1] === data.evasive);
 const verdictOf = f => f.score >= data.malware ? "malware" : "suspicious";
-const VERDICT = { malware: ["critical", "Likely malware"], suspicious: ["serious", "Suspicious"] };
+const VERDICT = { malware: ["critical", "Dangerous"], suspicious: ["serious", "Not sure"] };
 // "double extension .pdf.js" and "program disguised as .jpg" group by their kind, not the extension.
 const kindOf = why => why.replace(/^\[(sandbox|decoded)\] /, "").replace(/ \.[\w.]+$/, "").replace(/, [\d.]+ bits\/byte/, "");
 const placeOf = f => f.inside ? f.path + " > " + f.inside : f.path;
@@ -77,6 +77,8 @@ const archiveOf = f => ({ rar: "RAR", "7z": "7z file", iso: "disc image", img: "
 const inDocument = f => ["PDF", "document"].includes(archiveOf(f));
 const last = path => path.split(/[\\/]/).pop();
 const nameOf = f => last(f.inside ? f.inside.split(" > ").pop() : f.path);
+// The scanner's reason for a file it could not fully check, without the state it starts with and without byte counts.
+const plainReason = why => sentence(why.replace(/^((not scanned|partially scanned|only partly checked|unsupported|failed): )+/, "").replace(/^(content inspection )?read \d+ of \d+ (archive-entry )?bytes/, "only part of it could be read") || why);
 
 // What fangscan looked at for this file, and whether each check flagged something. Honest: a check with no
 // flag means nothing stood out there, not that the file is safe. Shared by the app and the report.
@@ -105,14 +107,14 @@ function checksFor(f) {
 const vtUrl = f => f.hash ? "https://www.virustotal.com/gui/file/" + f.hash : "";
 function checklist(f) {
   const ul = el("ul", "checklist");
-  for (const c of checksFor(f)) {
+  for (const c of checksFor(f).sort((a, b) => (b.state === "flag") - (a.state === "flag"))) { // problems first
     const li = el("li", c.state);
     li.append(el("span", "mark", c.state === "flag" ? "!" : "✓"), el("span", "", c.label));
     ul.append(li);
   }
   return ul;
 }
-// What fangscan checks every file for, as relevant: shown on the all-clear screen to reassure new users.
+// Shown until the first scan. Without check marks: those would look like results.
 const CAPABILITIES = [
   "The real file type, even when the name lies",
   "Inside archives, disc images and documents",

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 372" role="img" aria-label="Files, reports, settings and quarantine stay on your PC. Only a fingerprint leaves it, and only if you click to ask VirusTotal">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="372" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="520" height="270" rx="4" fill="#121715" stroke="#14e07e"/>
+<path d="M240 300h100l14 38H226z" fill="#64756d"/>
+<rect x="180" y="338" width="220" height="8" rx="4" fill="#64756d"/>
+<text x="56" y="72" fill="#eef4f1" font-size="21" class="h">Your PC</text>
+<rect x="56" y="94" width="146" height="80" rx="4" fill="#1c2421"/>
+<text x="72" y="140" fill="#eef4f1" font-size="17">Your files</text>
+<rect x="216" y="94" width="146" height="80" rx="4" fill="#1c2421"/>
+<text x="232" y="140" fill="#eef4f1" font-size="17">Reports</text>
+<rect x="56" y="188" width="146" height="80" rx="4" fill="#1c2421"/>
+<text x="72" y="234" fill="#eef4f1" font-size="17">Settings</text>
+<rect x="216" y="188" width="146" height="80" rx="4" fill="#1c2421"/>
+<text x="232" y="234" fill="#eef4f1" font-size="17">Quarantine</text>
+<path transform="translate(404 130) scale(4.7272727272727275) translate(-2 -4)" d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#14e07e"/>
+<text x="716" y="72" fill="#eef4f1" font-size="21" class="h">The internet</text>
+<path d="M550 106h66M662 106h32" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M630 97l18 18M648 97l-18 18" fill="none" stroke="#eef4f1" stroke-width="4"/>
+<text x="716" y="112" fill="#eef4f1" font-size="17">No uploads</text>
+<path d="M550 146h66M662 146h32" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M630 137l18 18M648 137l-18 18" fill="none" stroke="#eef4f1" stroke-width="4"/>
+<text x="716" y="152" fill="#eef4f1" font-size="17">No account</text>
+<path d="M550 186h66M662 186h32" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M630 177l18 18M648 177l-18 18" fill="none" stroke="#eef4f1" stroke-width="4"/>
+<text x="716" y="192" fill="#eef4f1" font-size="17">No update check</text>
+<path d="M550 252H694" fill="none" stroke="#14e07e" stroke-width="3" stroke-dasharray="9 7"/>
+<path d="M690 244l14 8-14 8z" fill="#14e07e"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="716" y="246" fill="#14e07e" font-size="17">9f2c 41d8 ...</text>
+<text x="716" y="272" fill="#bcc8c2" font-size="15">A fingerprint, only if you</text>
+<text x="716" y="295" fill="#bcc8c2" font-size="15">click to ask VirusTotal</text>
+</svg>

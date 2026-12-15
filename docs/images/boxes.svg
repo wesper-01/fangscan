@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 458" role="img" aria-label="A locked ZIP is opened with a password from its name, the disc image inside it is opened too, and in there is a program that pretends to be a picture">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="458" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="270" height="230" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="345" y="30" width="270" height="230" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="660" y="30" width="270" height="230" rx="4" fill="#121715" stroke="#ff5247"/>
+<path d="M300 145H337" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M336 139v12l9-6z" fill="#64756d"/>
+<path d="M615 145H652" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M651 139v12l9-6z" fill="#64756d"/>
+<path d="M85 92h62l14 16h84v118H85z" fill="#1c2421"/>
+<rect x="157" y="112" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="166" y="127" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="157" y="142" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="166" y="157" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="157" y="172" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="166" y="187" width="9" height="11" rx="0" fill="#64756d"/>
+<rect x="157" y="202" width="9" height="11" rx="0" fill="#64756d"/>
+<path d="M205 172V158a13 13 0 0 1 25-5" fill="none" stroke="#14e07e" stroke-width="5"/>
+<rect x="196" y="172" width="44" height="34" rx="4" fill="#14e07e"/>
+<circle cx="218" cy="186" r="4" fill="#05130c"/>
+<rect x="216.5" y="188" width="3" height="9" rx="0" fill="#05130c"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="50" y="64" fill="#14e07e" font-size="17">9021</text>
+<text x="100" y="64" fill="#bcc8c2" font-size="17">fits</text>
+<circle cx="480" cy="145" r="78" fill="#1c2421" stroke="#64756d" stroke-width="2"/>
+<circle cx="480" cy="145" r="50" fill="none" stroke="#27302c" stroke-width="2"/>
+<circle cx="480" cy="145" r="22" fill="#0a0d0c" stroke="#64756d" stroke-width="2"/>
+<path d="M480 67a78 78 0 0 1 67 39" fill="none" stroke="#eef4f1" stroke-width="4"/>
+<rect x="705" y="66" width="180" height="158" rx="4" fill="#1c2421"/>
+<circle cx="748" cy="104" r="14" fill="#64756d"/>
+<path d="M705 224v-44l52-44 40 36 28-22 60 46v28z" fill="#64756d"/>
+<path d="M885 66v158h-74l18-34-22-28 26-32-18-30 20-34z" fill="#ff5247"/>
+<path transform="translate(836 122) scale(1.6363636363636365) translate(-2 -4)" d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#05130c"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="30" y="296" fill="#eef4f1" font-size="17">mega-pack pass 9021.zip</text>
+<text x="30" y="323" fill="#bcc8c2" font-size="16">Locked. One of the passwords it</text>
+<text x="30" y="346" fill="#bcc8c2" font-size="16">tries is in the name.</text>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="345" y="296" fill="#eef4f1" font-size="17">extras.iso</text>
+<text x="345" y="323" fill="#bcc8c2" font-size="16">A disc image inside the ZIP.</text>
+<text x="345" y="346" fill="#bcc8c2" font-size="16">Opened too, without mounting it.</text>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="660" y="296" fill="#ff5247" font-size="17">preview.jpg.exe</text>
+<text x="660" y="323" fill="#bcc8c2" font-size="16">A program that pretends to be</text>
+<text x="660" y="346" fill="#bcc8c2" font-size="16">a picture.</text>
+<rect x="30" y="372" width="900" height="56" rx="4" fill="#1c2421"/>
+<text x="50" y="407" fill="#eef4f1" font-size="19" class="h">Three deep:</text>
+<text x="168" y="407" fill="#bcc8c2" font-size="16">ZIP, RAR, 7z, CAB, ISO and virtual disks, in any order</text>
+</svg>

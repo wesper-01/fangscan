@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="How a file is checked: How fangscan checks files">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M24 16h40l22 22v58h-62z" fill="#1c2421"/>
+<path d="M64 16v22h22z" fill="#64756d"/>
+<rect x="34" y="46" width="34" height="5" rx="0" fill="#64756d"/>
+<rect x="34" y="60" width="42" height="5" rx="0" fill="#64756d"/>
+<rect x="34" y="74" width="28" height="5" rx="0" fill="#64756d"/>
+<circle cx="90" cy="68" r="19" fill="#0a0d0c" stroke="#14e07e" stroke-width="4"/>
+<path d="M104 82l14 14" fill="none" stroke="#14e07e" stroke-width="6"/>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">How a file is checked</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">How fangscan checks files</text>
+</svg>

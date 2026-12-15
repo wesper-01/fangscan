@@ -4,6 +4,8 @@
 
 fangscan looks at what a file really is, not at its name, and treats each kind differently. Only JavaScript is run, and only in a sandbox.
 
+![JavaScript is decoded, and runs in a sealed sandbox if it still looks suspicious. PowerShell, VBScript and batch files are decoded layer by layer and never run. Office files and PDFs are read for macros, hidden files and links, and never opened. Programs are checked for a broken signature, password theft and hidden content, and never started.](images/kinds.svg)
+
 ## JavaScript: catching malware that hides
 
 Plenty of malware checks whether it's being analysed and does nothing if so. fangscan turns that against it:
@@ -40,6 +42,8 @@ Programs aren't run either. fangscan knows one by its contents, so an `.exe` ren
 - If you have a list of malware hashes, save it as `%LOCALAPPDATA%\fangscan\known-bad.txt`. Any text file with SHA-256 hashes in it works, including exports from MalwareBazaar. Files on the list are always flagged. fangscan ships without a list, and never looks anything up online.
 
 ## Archives and disk images
+
+![A locked ZIP named mega-pack pass 9021.zip is opened with the password in its name. The disc image inside is opened too. In there is preview.jpg.exe, a program that pretends to be a picture. Archives are opened three deep: ZIP, RAR, 7z, CAB, ISO and virtual disks.](images/boxes.svg)
 
 ZIP, RAR, 7z, CAB, disc image (`.iso`, `.img`) and virtual disk files (`.vhd`, `.vhdx` with NTFS, FAT or exFAT) are opened too, including ones inside each other, three deep by default, and deeper ones are flagged as suspicious. Every check above applies to the files in them, and the report shows where the problem is: `photos.zip > album\sunset.jpg`.
 

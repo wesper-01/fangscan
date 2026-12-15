@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 422" role="img" aria-label="Five clues in one sample add up to 13 points. Three points make a file not sure, five make it dangerous">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="422" rx="4" fill="#0a0d0c"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="30" y="58" fill="#eef4f1" font-size="19">better-minimap-mod.zip > install.js</text>
+<text text-anchor="end" x="930" y="58" fill="#93a19a" font-size="16">a harmless sample</text>
+<rect x="30" y="88" width="64.23076923076923" height="44" rx="0" fill="#14e07e"/>
+<rect x="99.23076923076923" y="88" width="64.23076923076923" height="44" rx="0" fill="#14e07e"/>
+<rect x="168.46153846153845" y="88" width="64.23076923076923" height="44" rx="0" fill="#eef4f1"/>
+<text x="50" y="236" fill="#eef4f1" font-size="20" class="h">+3</text>
+<text x="100" y="236" fill="#eef4f1" font-size="18">Runs commands</text>
+<rect x="237.69230769230768" y="88" width="64.23076923076923" height="44" rx="0" fill="#eef4f1"/>
+<rect x="306.9230769230769" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<text x="50" y="274" fill="#eef4f1" font-size="20" class="h">+2</text>
+<text x="100" y="274" fill="#eef4f1" font-size="18">Looks through files</text>
+<rect x="376.15384615384613" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<rect x="445.38461538461536" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<text x="50" y="312" fill="#eef4f1" font-size="20" class="h">+2</text>
+<text x="100" y="312" fill="#eef4f1" font-size="18">Starts PowerShell</text>
+<rect x="514.6153846153845" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<text x="50" y="350" fill="#eef4f1" font-size="20" class="h">+1</text>
+<text x="100" y="350" fill="#eef4f1" font-size="18">Checks for a test lab</text>
+<rect x="583.8461538461538" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<rect x="653.0769230769231" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<rect x="722.3076923076923" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<rect x="791.5384615384614" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<rect x="860.7692307692307" y="88" width="64.23076923076923" height="44" rx="0" fill="#ff5247"/>
+<text x="50" y="388" fill="#eef4f1" font-size="20" class="h">+5</text>
+<text x="100" y="388" fill="#eef4f1" font-size="18">Only acts on a real PC</text>
+<path d="M30 146V164M168.46153846153845 146V164M306.9230769230769 146V164" fill="none" stroke="#64756d" stroke-width="2"/>
+<text x="38" y="166" fill="#bcc8c2" font-size="16">Nothing to say</text>
+<text x="176.46153846153845" y="166" fill="#bcc8c2" font-size="16">Not sure from 3</text>
+<text x="314.9230769230769" y="166" fill="#bcc8c2" font-size="16">Dangerous from 5</text>
+<rect x="560" y="206" width="370" height="186" rx="4" fill="#ff5247"/>
+<text x="588" y="334" fill="#05130c" font-size="112" class="h">13</text>
+<text x="734" y="290" fill="#05130c" font-size="24" class="h">points</text>
+<text x="734" y="322" fill="#05130c" font-size="16">The scanner prints</text>
+<text x="734" y="345" fill="#05130c" font-size="17">LIKELY MALWARE</text>
+</svg>

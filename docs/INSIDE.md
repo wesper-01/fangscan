@@ -16,6 +16,10 @@ What happens between "a file arrives" and "here's what I found", in pictures. No
 4. Each clue has a weight. A hidden window alone counts for nothing. Running hidden PowerShell code from a file called `invoice.pdf.js` counts for a lot.
 5. If anything stopped fangscan from looking properly, the file is **not fully checked**. It's never called clean.
 
+Here is how the clues in one harmless sample add up:
+
+![Five clues in better-minimap-mod.zip > install.js: runs commands, 3 points. Looks through files, 2. Starts PowerShell, 2. Checks for a test lab, 1. Only acts on a real PC, 5. Together 13 points. From 3 points a file is not sure, from 5 it is dangerous, and the scanner prints LIKELY MALWARE.](images/score.svg)
+
 Which clues count for which kind of file is in [How fangscan checks files](DETECTION.md).
 
 ## Scripts that play dead

@@ -7,11 +7,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>fangscan report</title>
 <style>
+/* The same look as the app, see DESIGN.md. */
 .viz-root {
   color-scheme: dark;
-  --page: #0a0d0c; --surface: #121715; --text: #eef4f1; --text-2: #93a19a;
-  --grid: #27302c; --border: #27302c; --wash: #1c2421;
+  --page: #0a0d0c; --surface: #121715; --text: #eef4f1; --soft: #bcc8c2; --text-2: #93a19a; --ink: #05130c;
+  --grid: #27302c; --border: #27302c; --edge: #64756d; --wash: #1c2421;
   --series-1: #14e07e; --critical: #ff5247; --serious: #eef4f1; --good: #14e07e;
+  --head: Bahnschrift, "DIN Alternate", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -19,56 +21,59 @@ body { margin: 0; }
 .viz-root {
   min-height: 100vh; background: var(--page); color: var(--text);
   font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  padding: 28px clamp(16px, 4vw, 40px) 64px; max-width: 980px; margin: 0 auto;
+  padding: 18px clamp(20px, 4vw, 48px) 72px; max-width: 1160px; margin: 0 auto;
 }
 html { background: #0a0d0c; }
 h1, h2, h3, h4, p { margin: 0; }
-h1, h2, h3, header strong, .tile-value, .section > summary { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif; }
+h1, h2, h3, .brand, .tile-value, .section > summary { font-family: var(--head); font-weight: 600; }
 button, select, input { font: inherit; color: var(--text); }
 .sub { color: var(--text-2); }
 .icon { width: 1em; height: 1em; flex: none; }
 .icon.critical { color: var(--critical); } .icon.serious { color: var(--serious); } .icon.good { color: var(--good); }
-:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--series-1); outline-offset: 3px; }
 
-header { display: flex; justify-content: space-between; gap: 8px 24px; flex-wrap: wrap; font-size: 14px; color: var(--text-2); }
-header strong { color: var(--text); font-size: 16px; }
-.answer-top { display: flex; gap: 20px; align-items: flex-start; margin: 28px 0 32px; }
-.answer-top .icon { width: 52px; height: 52px; }
-.answer-top h1 { font-size: clamp(26px, 4.5vw, 36px); line-height: 1.15; font-weight: 650; text-wrap: balance; }
-.answer-top p { margin-top: 8px; font-size: 18px; max-width: 60ch; }
-.answer-top .sub { font-size: 15px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 4px 24px; flex-wrap: wrap; min-height: 44px; font-size: 14px; color: var(--text-2); }
+.brand { display: flex; align-items: center; gap: 12px; font-size: 22px; color: var(--text); } .brand svg { color: var(--series-1); }
+/* Its color is the answer: green is fine, white wants a look, red is danger. */
+.slab { margin: 24px 0 48px; padding: clamp(28px, 5vw, 56px) clamp(22px, 4.6vw, 56px); border-radius: 4px; background: var(--good); color: var(--ink); }
+.slab.check { background: #e3ebe7; } .slab.danger { background: var(--critical); }
+.slab h1 { font-size: clamp(36px, 5.6vw, 64px); line-height: 1.04; letter-spacing: -.015em; text-wrap: balance; }
+.slab p { margin-top: 16px; font-size: 18px; max-width: 60ch; text-wrap: pretty; } .slab #checked { margin-top: 8px; font-size: 15px; }
 
-.tools { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px; font-size: 14px; }
+.tools { display: flex; gap: 12px 20px; align-items: end; flex-wrap: wrap; margin-bottom: 24px; font-size: 14px; }
 .tools label { display: flex; flex-direction: column; gap: 4px; color: var(--text-2); }
-.tools select, .tools input { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 8px 10px; min-width: min(240px, 80vw); }
+.tools select, .tools input { min-height: 44px; background: var(--surface); border: 1px solid var(--edge); border-radius: 4px; padding: 0 12px; min-width: min(240px, 80vw); }
 
-.file { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 22px 24px; margin-top: 16px; }
-.label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
-.label .icon { width: 18px; height: 18px; }
-.file h2 { font-size: 21px; line-height: 1.3; font-weight: 650; margin-top: 6px; overflow-wrap: anywhere; }
-.place { color: var(--text-2); font-size: 14px; overflow-wrap: anywhere; }
-.file h3 { font-size: 16px; font-weight: 600; margin-top: 18px; }
-.signs { margin: 6px 0 0; padding-left: 20px; }
-.signs li + li { margin-top: 4px; }
+.file { border-top: 1px solid var(--border); padding: 32px 0 40px; }
+.label { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14px; } .label.critical { color: var(--critical); }
+.file h2 { font-size: clamp(24px, 3.4vw, 34px); line-height: 1.2; margin-top: 8px; overflow-wrap: anywhere; }
+.place { margin-top: 4px; color: var(--text-2); overflow-wrap: anywhere; }
+.columns { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 36px 72px; }
+.file h3 { font-size: 21px; line-height: 1.3; } .file h3 + * { margin-top: 12px; }
+* + .checked { margin-top: 32px; }
+.signs { margin: 0; padding: 0; list-style: none; }
+.signs li { padding: 10px 0; border-bottom: 1px solid var(--border); }
 
 details > summary { cursor: pointer; }
-.choice { border: 1px solid var(--border); border-radius: 4px; margin-top: 8px; }
-.choice > summary { padding: 12px 16px; font-weight: 600; border-radius: 4px; }
-.choice > summary:hover, .more > summary:hover, .button:hover { background: var(--wash); }
-.choice ol { margin: 0; padding: 4px 20px 16px 40px; }
+.choice { border-bottom: 1px solid var(--border); }
+.choice > summary { padding: 12px 0; font-weight: 600; }
+.choice > summary:hover, .more > summary:hover { color: var(--series-1); } .button:hover { background: var(--wash); }
+.choice ol { margin: 0; padding: 4px 0 20px; list-style: none; counter-reset: n; color: var(--soft); }
+.choice li { position: relative; padding-left: 36px; counter-increment: n; }
+.choice li::before { content: counter(n); position: absolute; left: 0; top: -3px; color: var(--series-1); font-family: var(--head); font-weight: 600; font-size: 21px; line-height: 1.4; }
 .choice li + li { margin-top: 12px; }
 .commands { margin-top: 6px; font-size: 14px; }
 .commands summary { color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; width: fit-content; }
-.more { margin-top: 14px; font-size: 14px; }
-.more > summary { color: var(--text-2); padding: 6px 8px; margin-left: -8px; border-radius: 6px; width: fit-content; }
-.button { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 18px; margin-top: 16px; cursor: pointer; }
+.more { margin-top: 28px; font-size: 15px; }
+.more > summary { color: var(--soft); padding: 8px 0; width: fit-content; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 5px; }
+.button { background: var(--surface); border: 1px solid var(--edge); border-radius: 4px; min-height: 48px; padding: 0 24px; margin-top: 16px; cursor: pointer; }
 
-.checklist { list-style: none; margin: 8px 0 0; padding: 0; }
-.checklist li { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; }
+.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist li { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .checklist .mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-top: 1px; }
-.checklist li.ok { color: var(--text-2); } .checklist li.ok .mark { background: rgba(20,224,126,0.16); color: var(--good); }
+.checklist li.ok { color: var(--soft); } .checklist li.ok .mark { background: rgba(20,224,126,0.16); color: var(--good); }
 .checklist li.flag { color: var(--text); } .checklist li.flag .mark { background: rgba(255,82,71,0.18); color: var(--critical); }
-.vt { margin-top: 6px; font-size: 14px; } .vt a { color: var(--series-1); }
+.vt { margin-top: 12px; font-size: 15px; } .vt a { color: var(--series-1); }
 .detail h4 { font-size: 14px; font-weight: 600; margin: 16px 0 6px; }
 .detail ul { margin: 0; padding-left: 18px; }
 .behaviour { display: grid; grid-template-columns: 3fr 2fr; gap: 0 32px; }
@@ -95,11 +100,10 @@ pre {
 pre.cmd { user-select: all; }
 .note { color: var(--text-2); margin-top: 10px; }
 
-.section { border-top: 1px solid var(--grid); margin-top: 40px; padding-top: 12px; }
-.section > summary { font-size: 18px; font-weight: 600; padding: 8px 0; }
+.section { border-top: 1px solid var(--grid); padding: 12px 0; }
+.section > summary { font-size: 20px; padding: 8px 0; }
 .section h3 { font-size: 16px; font-weight: 600; margin-top: 20px; display: flex; align-items: center; gap: 8px; }
 .section p, .section ol { font-size: 15px; max-width: 72ch; }
-.section + .section { margin-top: 12px; }
 .ladder { margin: 8px 0 0; padding-left: 20px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-top: 12px; }
 .tile { border: 1px solid var(--border); border-radius: 4px; padding: 12px 14px; background: var(--surface); font-size: 14px; }
@@ -125,7 +129,7 @@ pre.cmd { user-select: all; }
 .tip {
   position: fixed; z-index: 10; pointer-events: none; max-width: 420px;
   background: var(--surface); color: var(--text); border: 1px solid var(--border);
-  border-radius: 4px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+  border-radius: 4px; padding: 8px 10px;
 }
 .tip strong { display: block; font-size: 15px; }
 .tip span { color: var(--text-2); word-break: break-all; }
@@ -135,16 +139,16 @@ pre.cmd { user-select: all; }
 </head>
 <body>
 <main class="viz-root">
-  <header><strong>fangscan</strong><span id="meta"></span></header>
+  <header><div class="brand"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="currentColor"/></svg>fangscan</div><span id="meta"></span></header>
 
-  <section class="answer-top" id="answer"><div><h1 id="headline"></h1><p id="advice"></p><p class="sub" id="checked"></p></div></section>
+  <section class="slab" id="answer"><h1 id="headline"></h1><p id="advice"></p><p id="checked"></p></section>
 
   <div class="tools" id="tools" role="search" hidden>
     <label>Show
       <select id="f-verdict">
         <option value="all">All files in this report</option>
-        <option value="malware">Likely malware</option>
-        <option value="suspicious">Suspicious</option>
+        <option value="malware">Dangerous</option>
+        <option value="suspicious">Not sure</option>
         <option value="evasive">Hides from scanners</option>
       </select>
     </label>
@@ -164,9 +168,9 @@ pre.cmd { user-select: all; }
 
   <details class="section">
     <summary>What do the labels mean?</summary>
-    <h3 data-icon="critical">Likely malware</h3>
+    <h3 data-icon="critical">Dangerous</h3>
     <p>Several strong warning signs together. Don't open it, not even to see what it does.</p>
-    <h3 data-icon="serious">Suspicious</h3>
+    <h3 data-icon="serious">Not sure</h3>
     <p>Some warning signs, which honest programs can show too. If you know the file and expected it, it may be fine. If not, leave it alone.</p>
     <h3 data-icon="critical">Hides from scanners</h3>
     <p>It behaves well when it thinks it's being watched, and badly when it doesn't. Treat it as malware. Anti-cheat in games is the rare exception.</p>
@@ -197,9 +201,8 @@ pre.cmd { user-select: all; }
 
 <div class="tip" id="tip" role="tooltip" hidden></div>
 
-<template id="icon-critical"><svg class="icon critical" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="M8 4.2v4.6M8 11.4v.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg></template>
-<template id="icon-serious"><svg class="icon serious" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 15.5 14.5H.5z" fill="currentColor" stroke-linejoin="round"/><path d="M8 6v3.8M8 12.2v.2" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg></template>
-<template id="icon-good"><svg class="icon good" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.5" fill="currentColor"/><path d="m4.6 8.2 2.3 2.3 4.5-4.6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></template>
+<template id="icon-critical"><svg class="icon critical" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M5 0h6l5 5v6l-5 5H5l-5-5V5zM7 3v6h2V3zM7 11v2h2v-2z"/></svg></template>
+<template id="icon-serious"><svg class="icon serious" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0l8 15H0zM7 5v5h2V5zM7 11.5v2h2v-2z"/></svg></template>
 
 <script type="application/json" id="data">__FANGSCAN_DATA__</script>
 <script>
@@ -218,29 +221,31 @@ const suspicious = data.findings.length - malware;
 const evasive = data.findings.filter(isEvasive).length;
 byId("meta").textContent = data.roots.map(r => r.split(/[\\/]/).filter(Boolean).pop() || r).join(", ") + " · "
   + new Date(data.generated * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-byId("answer").prepend(icon(malware ? "critical" : suspicious ? "serious" : "good"));
+// Older reports have no "unchecked" list.
+const noChecks = item => item[1].startsWith("unsupported:");
+const unsupported = (data.unchecked || []).filter(noChecks), unchecked = (data.unchecked || []).filter(item => !noChecks(item)), incomplete = [...unchecked, ...unsupported];
+const completeness = data.completeness;
+// Green only when nothing went wrong and something was really checked.
+const level = malware ? "danger" : suspicious || unchecked.length || (completeness && !completeness.fully_scanned_files) ? "check" : "good";
+byId("answer").classList.add(level);
 const headline = malware ? count(malware, "file looks", "files look") + " dangerous"
-  : suspicious ? count(suspicious, "file needs", "files need") + " a closer look" : "Nothing dangerous found";
+  : suspicious ? count(suspicious, "file needs", "files need") + " a closer look" : incomplete.length ? "Nothing dangerous found in what could be checked" : "Nothing dangerous found";
 byId("headline").textContent = headline;
 document.title = headline + " - fangscan";
 byId("advice").textContent = malware
   ? "Don't open " + (malware === 1 ? "it" : "them") + ". Below you can see why, and what to do." + (suspicious ? " " + count(suspicious, "more file needs", "more files need") + " a closer look." : "")
   : suspicious ? "It may be fine. Below you can see what stood out, and how to decide."
   : "No scanner catches everything, so still be careful with files you didn't expect, and keep Microsoft Defender on.";
-// Older reports have no "unchecked" list.
-const noChecks = item => item[1].startsWith("unsupported:");
-const unsupported = (data.unchecked || []).filter(noChecks), unchecked = (data.unchecked || []).filter(item => !noChecks(item)), incomplete = [...unchecked, ...unsupported];
 if (incomplete.length) {
   byId("unchecked").hidden = false;
+  byId("unchecked").open = level === "check" && !suspicious; // then this list is the answer
   byId("unchecked-title").textContent = [unchecked.length && num(unchecked.length) + " not fully checked", unsupported.length && num(unsupported.length) + " of a kind fangscan has no checks for"].filter(Boolean).join(", ");
   for (const [at, why] of incomplete.slice(0, 500)) {
     const item = el("li", "", at);
-    item.append(el("p", "sub", why));
+    item.append(el("p", "sub", plainReason(why)));
     byId("unchecked-list").append(item);
   }
-  if (!malware && !suspicious) byId("headline").textContent = "Nothing dangerous found in what could be checked";
 }
-const completeness = data.completeness;
 byId("checked").textContent = completeness
   ? count(data.files, "file", "files") + " found, " + num(completeness.fully_scanned_files) + " fully checked, in " + (data.seconds < 1 ? "less than a second" : duration(data.seconds)) + "."
   : count(data.files, "file", "files") + " checked in " + (data.seconds < 1 ? "less than a second" : duration(data.seconds)) + ".";
@@ -282,17 +287,19 @@ function vtLine(f) {
   return p;
 }
 function card(f) {
-  const box = el("article", "file"), label = el("div", "label"), signs = el("ul", "signs");
+  const box = el("article", "file"), label = el("div", "label"), columns = el("div", "columns"), left = el("section"), right = el("section"), signs = el("ul", "signs");
   const [kind, text] = VERDICT[verdictOf(f)];
+  label.classList.add(kind);
   label.append(icon(kind), el("span", "", text + (isEvasive(f) ? ", hides from scanners" : "")));
   for (const sign of signsOf(f)) signs.append(el("li", "", sign));
   box.append(label, el("h2", "", nameOf(f)),
     el("div", "place", kindOfFile(f) + (f.inside ? ", inside " + last(f.path) : "") + ", in " + last(folderOf(f.path))),
-    vtLine(f),
-    el("h3", "", "Warning signs"), signs,
-    el("h3", "", "What fangscan checked"), checklist(f),
-    el("h3", "", f.inside ? "Did you open this file from the ZIP?" : "Did you open this file?"),
-    choice("No, or I only downloaded it", ifNotOpened(f)), choice("Yes, or I'm not sure", ifOpened(f)), technical(f));
+    columns, technical(f));
+  left.append(el("h3", "", f.inside ? "Did you open it from the " + archiveOf(f) + "?" : "Did you open it?"), el("div"));
+  left.lastChild.append(choice("No, or I only downloaded it", ifNotOpened(f)), choice("Yes, or I'm not sure", ifOpened(f)));
+  left.lastChild.firstChild.open = true;
+  right.append(el("h3", "", verdictOf(f) === "malware" ? "Why fangscan warns you" : "What stood out"), signs, el("h3", "checked", "What fangscan checked"), checklist(f), vtLine(f));
+  columns.append(left, right);
   return box;
 }
 
@@ -334,7 +341,7 @@ function drawBars(container, counts, total, limit, shorten = s => s) {
 
 const kpis = byId("kpis");
 for (const [label, value] of [["Files checked", compact(data.files)], ["Data read", size(data.bytes)], ["Scan time", duration(data.seconds)],
-  ["Likely malware", num(malware)], ["Suspicious", num(suspicious)], ["Hide from scanners", num(evasive)]]) {
+  ["Dangerous", num(malware)], ["Not sure", num(suspicious)], ["Hide from scanners", num(evasive)]]) {
   const tile = el("div", "tile");
   tile.append(el("div", "tile-label", label), el("div", "tile-value", value));
   kpis.append(tile);

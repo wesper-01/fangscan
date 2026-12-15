@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" role="img" aria-label="How four kinds of files are checked: only JavaScript is run, in a sandbox; scripts for PowerShell, VBScript and batch, documents and programs are only read">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="500" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="440" height="210" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="490" y="30" width="440" height="210" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="30" y="260" width="440" height="210" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="490" y="260" width="440" height="210" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M54 62h116v146H54z" fill="none" stroke="#14e07e" stroke-width="2"/>
+<path d="M66 74h92v122H66z" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M80 88h42l22 22v72h-64z" fill="#eef4f1"/>
+<path d="M122 88v22h22z" fill="#64756d"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="112" y="146" fill="#05130c" font-size="24" text-anchor="middle">{ }</text>
+<text x="200" y="76" fill="#eef4f1" font-size="21" class="h">JavaScript</text>
+<text x="200" y="108" fill="#bcc8c2" font-size="16">Decoded first. If it still</text>
+<text x="200" y="131" fill="#bcc8c2" font-size="16">looks suspicious, it runs</text>
+<text x="200" y="154" fill="#bcc8c2" font-size="16">in a sealed sandbox.</text>
+<text x="200" y="202" fill="#14e07e" font-size="15">The only kind that is run</text>
+<rect x="514" y="66" width="116" height="38" rx="4" fill="#27302c"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="526" y="91" fill="#93a19a" font-size="17">SQBFAFgA</text>
+<rect x="524" y="112" width="116" height="38" rx="4" fill="#64756d"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="536" y="137" fill="#05130c" font-size="17">'XE'+'I'</text>
+<rect x="534" y="158" width="116" height="38" rx="4" fill="#eef4f1"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="546" y="183" fill="#05130c" font-size="17">IEX</text>
+<text x="672" y="76" fill="#eef4f1" font-size="20" class="h">PowerShell, batch</text>
+<text x="672" y="108" fill="#bcc8c2" font-size="16">VBScript too. The disguise</text>
+<text x="672" y="131" fill="#bcc8c2" font-size="16">comes off layer by layer,</text>
+<text x="672" y="154" fill="#bcc8c2" font-size="16">until the command is plain.</text>
+<text x="672" y="202" fill="#93a19a" font-size="15">Never run</text>
+<path d="M58 292h86l22 22v122h-108z" fill="#1c2421"/>
+<path d="M144 292v22h22z" fill="#64756d"/>
+<rect x="74" y="328" width="66" height="5" rx="0" fill="#64756d"/>
+<rect x="74" y="342" width="76" height="5" rx="0" fill="#64756d"/>
+<rect x="74" y="356" width="50" height="5" rx="0" fill="#64756d"/>
+<path d="M72 376h80v44H72z" fill="none" stroke="#ff5247" stroke-width="2" stroke-dasharray="5 4"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="112" y="403" fill="#ff5247" font-size="16" text-anchor="middle">macro</text>
+<text x="200" y="306" fill="#eef4f1" font-size="21" class="h">Office and PDF</text>
+<text x="200" y="338" fill="#bcc8c2" font-size="16">Read for macros, hidden</text>
+<text x="200" y="361" fill="#bcc8c2" font-size="16">files and links that fetch</text>
+<text x="200" y="384" fill="#bcc8c2" font-size="16">more from the internet.</text>
+<text x="200" y="432" fill="#93a19a" font-size="15">Never opened</text>
+<rect x="514" y="296" width="130" height="136" rx="4" fill="#1c2421"/>
+<rect x="514" y="296" width="130" height="22" rx="0" fill="#64756d"/>
+<circle cx="579" cy="374" r="30" fill="#eef4f1"/>
+<path d="M562 396l-8 34 25-12 25 12-8-34z" fill="#eef4f1"/>
+<path d="M586 342l-13 24 15 10-12 30" fill="none" stroke="#ff5247" stroke-width="5"/>
+<text x="672" y="306" fill="#eef4f1" font-size="21" class="h">Programs</text>
+<text x="672" y="338" fill="#bcc8c2" font-size="16">Is the signature broken?</text>
+<text x="672" y="361" fill="#bcc8c2" font-size="16">Does it go for passwords?</text>
+<text x="672" y="384" fill="#bcc8c2" font-size="16">What does it hide?</text>
+<text x="672" y="432" fill="#93a19a" font-size="15">Never started</text>
+</svg>

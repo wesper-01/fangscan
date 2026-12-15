@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" role="img" aria-label="Four things fangscan can't do: rules can miss malware or warn for nothing, only JavaScript is run, real encryption without a key stays closed, and it warns but doesn't block">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="440" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="440" height="180" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="490" y="30" width="440" height="180" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="30" y="230" width="440" height="180" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="490" y="230" width="440" height="180" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M54 64v112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M54 64h112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M82 64v112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M54 92h112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M110 64v112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M54 120h36M134 120h32" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M138 64v112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M54 148h112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M166 64v112" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M54 176h112" fill="none" stroke="#64756d" stroke-width="2"/>
+<rect x="84" y="94" width="52" height="52" rx="0" fill="#121715"/>
+<circle cx="110" cy="120" r="13" fill="#ff5247"/>
+<text x="200" y="78" fill="#eef4f1" font-size="21" class="h">Rules have holes</text>
+<text x="200" y="110" fill="#bcc8c2" font-size="16">There is no list of known</text>
+<text x="200" y="133" fill="#bcc8c2" font-size="16">viruses in it. It can miss</text>
+<text x="200" y="156" fill="#bcc8c2" font-size="16">one, or warn for nothing.</text>
+<path d="M514 60h74v120h-74z" fill="none" stroke="#14e07e" stroke-width="2"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="551" y="127" fill="#eef4f1" font-size="26" text-anchor="middle">JS</text>
+<rect x="600" y="86" width="54" height="68" rx="4" fill="#1c2421"/>
+<rect x="600" y="86" width="54" height="14" rx="0" fill="#64756d"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="627" y="134" fill="#93a19a" font-size="17" text-anchor="middle">exe</text>
+<text x="680" y="78" fill="#eef4f1" font-size="21" class="h">Only JS is run</text>
+<text x="680" y="110" fill="#bcc8c2" font-size="15">A program or PowerShell</text>
+<text x="680" y="133" fill="#bcc8c2" font-size="15">script that hides its insides</text>
+<text x="680" y="156" fill="#bcc8c2" font-size="15">well can get past it.</text>
+<g transform="translate(66 262) scale(2)"><path d="M9 22V12a13 13 0 0 1 26 0V22" fill="none" stroke="#eef4f1" stroke-width="5"/>
+<rect x="0" y="22" width="44" height="34" rx="4" fill="#eef4f1"/>
+<circle cx="22" cy="36" r="4" fill="#05130c"/>
+<rect x="20.5" y="38" width="3" height="9" rx="0" fill="#05130c"/>
+</g>
+<text x="200" y="278" fill="#eef4f1" font-size="21" class="h">No key, no look inside</text>
+<text x="200" y="310" fill="#bcc8c2" font-size="16">Real encryption can't be</text>
+<text x="200" y="333" fill="#bcc8c2" font-size="16">broken when the key is</text>
+<text x="200" y="356" fill="#bcc8c2" font-size="16">not in the file.</text>
+<rect x="528" y="262" width="96" height="118" rx="0" fill="#1c2421"/>
+<path d="M528 262l58 18v118l-58-18z" fill="#64756d"/>
+<circle cx="576" cy="334" r="4" fill="#05130c"/>
+<g transform="translate(600 286) scale(3)"><path d="M5 0h6l5 5v6l-5 5H5l-5-5V5z" fill="#ff5247"/>
+<path d="M7 3v6h2V3zM7 11v2h2v-2z" fill="#05130c"/>
+</g>
+<text x="680" y="278" fill="#eef4f1" font-size="21" class="h">It can't block</text>
+<text x="680" y="310" fill="#bcc8c2" font-size="16">It can't stop a program</text>
+<text x="680" y="333" fill="#bcc8c2" font-size="16">that you start. Keep your</text>
+<text x="680" y="356" fill="#bcc8c2" font-size="16">antivirus on for that.</text>
+</svg>

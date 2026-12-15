@@ -23,7 +23,7 @@
 <text x="50" y="266" fill="#bcc8c2" font-size="16">with very few rights. Files in an</text>
 <text x="50" y="289" fill="#bcc8c2" font-size="16">archive are each checked too.</text>
 <rect x="340" y="178" width="280" height="142" rx="4" fill="#121715" stroke="#27302c"/>
-<text x="360" y="214" fill="#eef4f1" font-size="21" class="h">Program or other script</text>
+<text x="360" y="214" fill="#eef4f1" font-size="21" class="h">Programs, scripts</text>
 <text x="360" y="243" fill="#bcc8c2" font-size="16">Searched and decoded,</text>
 <text x="360" y="266" fill="#bcc8c2" font-size="16">layer by layer. Never run.</text>
 <rect x="650" y="178" width="280" height="142" rx="4" fill="#121715" stroke="#27302c"/>
@@ -56,11 +56,11 @@
 <text x="48" y="548" fill="#05130c" font-size="16">You are not disturbed</text>
 <rect x="258" y="484" width="216" height="86" rx="4" fill="#eef4f1"/>
 <text x="276" y="521" fill="#05130c" font-size="21" class="h">Not sure</text>
-<text x="276" y="548" fill="#05130c" font-size="16">Check where it came from</text>
+<text x="276" y="548" fill="#05130c" font-size="16">Check its source first</text>
 <rect x="486" y="484" width="216" height="86" rx="4" fill="#ff5247"/>
 <text x="504" y="521" fill="#05130c" font-size="21" class="h">Dangerous</text>
 <text x="504" y="548" fill="#05130c" font-size="16">Don't open it</text>
 <rect x="714" y="484" width="216" height="86" rx="4" fill="#0a0d0c" stroke="#64756d"/>
-<text x="732" y="521" fill="#eef4f1" font-size="21" class="h">Not fully checked</text>
+<text x="732" y="521" fill="#eef4f1" font-size="19" class="h">Not fully checked</text>
 <text x="732" y="548" fill="#bcc8c2" font-size="16">Never called clean</text>
 </svg>

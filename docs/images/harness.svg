@@ -2,7 +2,7 @@
 <style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
 <rect width="960" height="602" rx="4" fill="#0a0d0c"/>
 <text x="30" y="56" fill="#eef4f1" font-size="21" class="h">Harmless samples, by folder</text>
-<text x="650" y="56" fill="#eef4f1" font-size="21" class="h">What fangscan must say</text>
+<text x="650" y="56" fill="#eef4f1" font-size="21" class="h">The right answer</text>
 <rect x="30" y="80" width="290" height="68" rx="4" fill="#121715" stroke="#27302c"/>
 <text x="50" y="110" fill="#eef4f1" font-size="19" class="h">clean/</text>
 <text x="50" y="133" fill="#bcc8c2" font-size="15">Ordinary files</text>
@@ -42,7 +42,7 @@
 <path d="M641 354v12l9-6z" fill="#64756d"/>
 <rect x="650" y="326" width="280" height="68" rx="4" fill="#121715" stroke="#27302c"/>
 <rect x="650" y="326" width="8" height="68" fill="#ff5247"/>
-<text x="676" y="366" fill="#eef4f1" font-size="17">Dangerous, and what it fears</text>
+<text x="676" y="366" fill="#eef4f1" font-size="17">Dangerous, and what it avoids</text>
 <rect x="30" y="408" width="290" height="68" rx="4" fill="#121715" stroke="#27302c"/>
 <text x="50" y="438" fill="#eef4f1" font-size="19" class="h">attacks/</text>
 <text x="50" y="461" fill="#bcc8c2" font-size="15">Attack the sandbox</text>
@@ -55,7 +55,7 @@
 <text x="676" y="448" fill="#eef4f1" font-size="17">The same, and no way out</text>
 <rect x="390" y="80" width="190" height="396" rx="4" fill="#121715" stroke="#14e07e"/>
 <path transform="translate(445 130) scale(3.6363636363636362) translate(-2 -4)" d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#14e07e"/>
-<text x="485" y="238" fill="#eef4f1" font-size="20" class="h" text-anchor="middle">The real scanner</text>
+<text x="485" y="238" fill="#eef4f1" font-size="19" class="h" text-anchor="middle">The real scanner</text>
 <text x="485" y="272" fill="#bcc8c2" font-size="16" text-anchor="middle">checks a copy</text>
 <text x="485" y="296" fill="#bcc8c2" font-size="16" text-anchor="middle">of every sample,</text>
 <text x="485" y="320" fill="#bcc8c2" font-size="16" text-anchor="middle">the way it checks</text>

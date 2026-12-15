@@ -68,7 +68,7 @@ main { padding-top: clamp(12px, 2vw, 24px); padding-bottom: 72px; }
 .waiting { margin-top: clamp(40px, 6vw, 72px); }
 .mouth { position: relative; margin-top: clamp(40px, 6vw, 72px); height: 340px; overflow: hidden; border-radius: 4px; background: var(--panel); display: grid; place-content: center; text-align: center; transition: background .2s; }
 .mouth.over { background: var(--raised); } .mouth.over stop:last-child, .mouth[aria-hidden] stop:last-child { stop-color: var(--green); } .mouth.over stop:nth-child(2), .mouth[aria-hidden] stop:nth-child(2) { stop-color: #17754a; }
-.mouth h2 { font-size: 28px; } .mouth .group { margin-top: 6px; justify-content: center; gap: 0 28px; }
+.mouth h2 { font-size: clamp(22px, 4vw, 28px); } .mouth .group { margin-top: 6px; justify-content: center; gap: 0 28px; }
 .jaw { overflow: visible; position: absolute; left: 50%; transition: transform .3s ease-out; }
 .jaw.up { top: -60px; width: 360px; height: 156px; margin-left: -180px; }
 .jaw.down { bottom: -47px; width: 280px; height: 121px; margin-left: -140px; transform: scaleY(-1); }
@@ -83,7 +83,7 @@ main { padding-top: clamp(12px, 2vw, 24px); padding-bottom: 72px; }
 .checks > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; padding: 13px 0; border-bottom: 1px solid var(--line); }
 .checks > h2 { margin-bottom: 12px; }
 .checks span:first-child { overflow-wrap: anywhere; } .checks .result, .checks time { font-size: 14px; } .checks time { text-align: right; color: var(--mute); }
-.unchecked > div { grid-template-columns: minmax(0, 1fr); } .unchecked .result { color: var(--check); overflow-wrap: anywhere; } .unchecked > p { margin-bottom: 8px; }
+.unchecked { margin-top: clamp(48px, 7vw, 88px); } .unchecked > div { grid-template-columns: minmax(0, 1fr); } .unchecked b { font-weight: 600; } .unchecked .result { color: var(--soft); } .unchecked .mute { font-size: 13px; } .unchecked span, .unchecked b { overflow-wrap: anywhere; } .unchecked > p { margin-bottom: 8px; }
 
 .percent { color: var(--green); font-family: var(--head); font-weight: 600; font-size: clamp(64px, 10vw, 120px); line-height: .9; letter-spacing: -.03em; font-variant-numeric: tabular-nums lining-nums; }
 .track { position: relative; margin: 34px 8px 0 0; height: 4px; background: var(--line); }
@@ -139,7 +139,7 @@ pre { margin: 6px 0 0; padding: 14px 16px; border-radius: 4px; background: var(-
 #toast button:focus-visible { outline-color: var(--ground); }
 .title { margin-top: clamp(24px, 4vw, 52px); } .stop { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; font-weight: 600; } .stop svg { width: 18px; height: 18px; flex: none; }
 .checked { margin-top: clamp(40px, 6vw, 64px); }
-.checklist { margin-top: 20px; padding: 0; list-style: none; max-width: 640px; }
+.checklist { margin-top: 20px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 0 72px; }
 .checklist li { display: flex; align-items: flex-start; gap: 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
 .checklist .mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
 .checklist li.ok { color: var(--soft); } .checklist li.ok .mark { background: rgb(20 224 126 / .16); color: var(--green); }
@@ -148,8 +148,7 @@ pre { margin: 6px 0 0; padding: 14px 16px; border-radius: 4px; background: var(-
 .vt { margin-top: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; }
 .caps { margin-top: clamp(48px, 7vw, 88px); }
 .caps ul { margin-top: 20px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px 32px; }
-.caps li { display: flex; gap: 12px; padding: 8px 0; color: var(--soft); }
-.caps .mark { flex: none; color: var(--green); font-weight: 700; }
+.caps li { padding: 14px 0; border-top: 1px solid var(--line); color: var(--soft); }
 @media (max-width: 820px) { .hero, .ledger { grid-template-columns: minmax(0, 1fr); } .watch { margin-left: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -194,8 +193,9 @@ const fresh = f => f.path.startsWith(state.dropped); // a copy of a dropped file
 const files = () => [...new Set(hits.map(f => f.path))]; // one ZIP can have several findings
 const badFiles = () => [...new Set(hits.filter(isBad).map(f => f.path))];
 // The meter has 60 marks, 20 for each level. Every waiting file moves the needle one mark further into its zone.
-const LEVEL = { safe: ["Safe", "--safe", 0], check: ["Take a look", "--check", 1], danger: ["Danger", "--danger", 2] };
-const turn = (level, count) => -90 + LEVEL[level][2] * 60 + (level === "safe" ? 30 : 6 + 3 * Math.min(Math.max(count, 1) - 1, 16));
+// "new" and "busy" are for before the first scan and during one, when nothing can be called clear yet.
+const LEVEL = { new: ["Ready", "--safe", 0], busy: ["Nothing so far", "--safe", 0], safe: ["All clear", "--safe", 0], check: ["Take a look", "--check", 1], danger: ["Danger", "--danger", 2] };
+const turn = (level, count) => -90 + LEVEL[level][2] * 60 + (LEVEL[level][2] === 0 ? 30 : 6 + 3 * Math.min(Math.max(count, 1) - 1, 16));
 
 let hide = 0;
 function say(text, undo) {
@@ -286,7 +286,7 @@ function home() {
   // The reasons are gone after a restart, but the history still says how many there were.
   const [, looked, danger, odd, , missed] = state.history[state.history.length - 1] || [], unsure = state.unchecked.length || missed || 0;
   // Files the last scan could not fully check are never shown as safe.
-  const level = bad ? "danger" : waiting || unsure ? "check" : "safe";
+  const level = bad ? "danger" : waiting || unsure ? "check" : looked === undefined ? "new" : "safe";
   text.append(el("h1", "", waiting ? plural(waiting, "file needs you", "files need you") : unsure ? plural(unsure, "file not fully checked", "files not fully checked") : "Nothing needs you"), el("p", "lead",
     bad ? (bad === 1 ? "One looks dangerous. Don't open it" : num(bad) + " look dangerous. Don't open them") + " until you've seen what to do."
       : waiting ? "It may be fine. See what stood out, and decide."
@@ -296,7 +296,7 @@ function home() {
   if (waiting) acts.append(button(waiting === 1 ? "See the file" : "See all " + num(waiting), () => go("results"), "button main"));
   acts.append(button("Scan " + places, start("watched"), waiting ? "button" : "button main"));
   text.append(acts);
-  p.append(box("hero slab " + level, text, meter(level, bad || waiting || unsure, waiting ? "The most serious file sets the level" : unsure ? "Not known to be clean" : "No files are waiting for you")));
+  p.append(box("hero slab " + level, text, meter(level, bad || waiting || unsure, waiting ? "The most serious file sets the level" : unsure ? "Not known to be clean" : level === "new" ? "Nothing has been checked yet" : "No files are waiting for you")));
   if (waiting) p.append(box("waiting list", ...hits.slice(0, 3).map(fileRow)));
   const mouth = box("mouth", ...jaws(), el("h2", "", "Drop files here to check them"), el("p", "mute", "Nothing is opened or sent anywhere."),
     box("group", button("Choose files", start("files"), "link"), button("Choose a folder", start("folder"), "link")));
@@ -305,32 +305,32 @@ function home() {
   mouth.addEventListener("dragleave", over(false));
   mouth.addEventListener("drop", e => { over(false)(e); dropped([...e.dataTransfer.files]); });
   p.append(mouth);
-  if (!waiting) {
+  if (level === "new") {
     const caps = box("caps"), ul = el("ul");
-    for (const c of CAPABILITIES) { const li = el("li"); li.append(el("span", "mark", "\u2713"), el("span", "", c)); ul.append(li); }
-    caps.append(el("h2", "", "What fangscan checks every file for"), ul);
+    for (const c of CAPABILITIES) ul.append(el("li", "", c));
+    caps.append(el("h2", "", "What fangscan looks at"), ul);
     p.append(caps);
   }
-  const last = state.history.slice(-5).reverse(), checks = box("checks", el("h2", "", "Last checked"));
-  for (const [time, count, danger, odd, title, unchecked] of last) {
+  const recent = state.history.slice(-5).reverse(), checks = box("checks", el("h2", "", "Last checked"));
+  for (const [time, count, danger, odd, title, unchecked] of recent) {
     // A scan that could not check everything never reads "Nothing found".
     const result = el("span", "result", danger ? plural(danger, "dangerous file", "dangerous files") : odd ? plural(odd, "file to look at", "files to look at") : unchecked ? plural(unchecked, "file not fully checked", "files not fully checked") : "Nothing flagged");
     result.style.color = danger ? "var(--danger)" : odd || unchecked ? "var(--check)" : "var(--mute)";
-    checks.append(box("", el("span", "", title === "dropped files" ? "Dropped files" : title), el("time", "", when(time)), result, el("time", "", count > 1 ? num(count) + " files" : "")));
+    checks.append(box("", el("span", "", title === "dropped files" ? "Dropped files" : title), el("time", "", when(time)), result, el("time", "", count > 1 && !title.startsWith(num(count)) ? num(count) + " files" : "")));
   }
-  if (!last.length) checks.append(el("p", "mute", "Nothing yet. Scan " + places + " to see the first result here."));
+  if (!recent.length) checks.append(el("p", "mute", "Nothing yet. Scan " + places + " to see the first result here."));
   if (state.unsupported) checks.append(el("p", "mute", "Some files in the last scan are kinds fangscan has no checks for, such as photos and music. Those are not known to be clean."));
   p.append(box("ledger", week(), checks));
   if (state.unchecked.length) {
     const list = box("checks unchecked", el("h2", "", "Not fully checked in the last scan"), el("p", "mute", "These are not known to be clean. The reason is given for each."));
-    for (const [at, why] of state.unchecked) list.append(box("", el("span", "", at), el("span", "result", why)));
+    for (const [at, why] of state.unchecked) list.append(box("", el("b", "", last(at.split(" > ").pop())), el("span", "result", plainReason(why)), el("span", "mute", at)));
     p.append(list);
   }
   return p;
 }
 let live = null;
 function scan() {
-  const p = document.createDocumentFragment(), mouth = box("mouth", ...jaws()), risk = meter("safe", 0, "Nothing found so far"), fill = el("div", "fill"), track = box("track", fill);
+  const p = document.createDocumentFragment(), mouth = box("mouth", ...jaws()), risk = meter("busy", 0, "Still checking"), fill = el("div", "fill"), track = box("track", fill);
   track.setAttribute("role", "progressbar");
   track.setAttribute("aria-label", "Scan progress");
   const percent = el("div", "percent", "0%"), what = el("p", "mono mute"), title = el("h2"), text = el("div");
@@ -353,7 +353,7 @@ function progress() {
   live.what.textContent = r.total ? r.current + " · " + num(r.done) + " of " + num(r.total) : "Looking for files";
   live.mouth.querySelector(".up").style.transform = `translateY(${close}px)`;
   live.mouth.querySelector(".down").style.transform = `translateY(${-close}px) scaleY(-1)`;
-  setMeter(live.risk, r.danger ? "danger" : r.found ? "check" : "safe", r.found, r.found ? plural(r.found, "warning so far", "warnings so far") : "Nothing found so far");
+  setMeter(live.risk, r.danger ? "danger" : r.found ? "check" : "busy", r.found, r.found ? plural(r.found, "warning so far", "warnings so far") : "Still checking");
 }
 function results() {
   const bad = badFiles(), odd = files().length - bad.length, p = document.createDocumentFragment();
@@ -395,7 +395,7 @@ function file() {
   const left = el("section"), right = el("section"), signs = el("ul", "signs");
   signs.append(...signsOf(f).map(s => el("li", "", s)));
   left.append(el("h2", "", f.inside ? "Did you open it from the " + archiveOf(f) + "?" : "Did you open it?"), pick, steps);
-  right.append(el("h2", "", isBad(f) ? "Why fangscan stopped it" : "What stood out"), signs);
+  right.append(el("h2", "", isBad(f) ? "Why fangscan warns you" : "What stood out"), signs);
   if (isLocked(f)) right.append(unlock(f));
   if (isEvasive(f)) {
     const face = (cls, title, lines) => { const d = box(cls, el("b", "", title)), ul = el("ul"); ul.append(...lines.map(l => el("li", "", l))); d.append(ul); return d; };

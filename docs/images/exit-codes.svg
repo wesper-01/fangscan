@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 210" role="img" aria-label="Exit code 0: everything was checked and nothing was flagged. 1: something was flagged. 2: fangscan itself failed. 3: nothing was flagged, but not everything could be checked">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="210" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="216" height="150" rx="4" fill="#14e07e"/>
+<text x="48" y="102" fill="#05130c" font-size="66" class="h">0</text>
+<text x="48" y="136" fill="#05130c" font-size="15">Everything was checked,</text>
+<text x="48" y="159" fill="#05130c" font-size="15">nothing was flagged</text>
+<rect x="258" y="30" width="216" height="150" rx="4" fill="#ff5247"/>
+<text x="276" y="102" fill="#05130c" font-size="66" class="h">1</text>
+<text x="276" y="136" fill="#05130c" font-size="15">Something</text>
+<text x="276" y="159" fill="#05130c" font-size="15">was flagged</text>
+<rect x="486" y="30" width="216" height="150" rx="4" fill="#1c2421"/>
+<text x="504" y="102" fill="#eef4f1" font-size="66" class="h">2</text>
+<text x="504" y="136" fill="#eef4f1" font-size="15">fangscan itself</text>
+<text x="504" y="159" fill="#eef4f1" font-size="15">failed</text>
+<rect x="714" y="30" width="216" height="150" rx="4" fill="#0a0d0c" stroke="#eef4f1"/>
+<text x="732" y="102" fill="#eef4f1" font-size="66" class="h">3</text>
+<text x="732" y="136" fill="#eef4f1" font-size="15">Nothing was flagged, but</text>
+<text x="732" y="159" fill="#eef4f1" font-size="15">not all could be checked</text>
+</svg>

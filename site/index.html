@@ -11,7 +11,7 @@
 <body>
 <header class="wide">
   <a class="brand" href="#top"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="currentColor"/></svg>fangscan</a>
-  <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#second">Second check</a><a href="#limits">What it misses</a><a href="#install">Install</a></nav>
+  <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#second">With VirusTotal</a><a href="#limits">What it misses</a><a href="#install">Install</a></nav>
 </header>
 <main id="top">
   <div class="hero wide">
@@ -20,7 +20,7 @@
       <p class="lead">fangscan checks mods, tools and everything else you download, as soon as it arrives. Run it alongside VirusTotal as your second check. If something is wrong, it says so in plain words and tells you what to do.</p>
       <div><a class="get" href="Fangscan-Setup-{{VERSION}}.exe" download>Download for Windows</a><p class="mute">Test version {{VERSION}}, {{SIZE}} MB, free</p></div>
     </div>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1440"><img src="app.png" width="2360" height="1320" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at Safe. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
+    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1540"><img src="app.png" width="2360" height="1880" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at All clear. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
   </div>
 
   <section id="checks" class="wide dig">
@@ -39,13 +39,13 @@
   <section class="wide actor">
     <h2>Some malware behaves while it's being watched</h2>
     <p class="soft">So fangscan runs suspicious JavaScript in a sealed sandbox several times: on a computer that looks like a test lab, and on one that looks like yours. A script that only misbehaves on the second one has given itself away. The sandbox holds no real files and has no internet.</p>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="3520"><img src="file.png" width="2360" height="2360" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture><figcaption class="mute">What you see for a dangerous file, here a fake game mod made for this picture: what to do, and why.</figcaption></figure>
+    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="3520"><img src="file.png" width="2360" height="2580" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture><figcaption class="mute">What you see for a dangerous file, here a fake game mod made for this picture: what to do, and why.</figcaption></figure>
   </section>
 
   <section id="second" class="wide second">
     <h2>Made to be your second check</h2>
-    <p class="soft">Upload a file to <a href="https://www.virustotal.com" target="_blank" rel="noopener noreferrer">VirusTotal</a> first. It's free, and it compares the file against dozens of antivirus engines, which mostly look for malware they already know. fangscan looks from a different angle: it runs risky scripts in a sandbox to watch what they actually do, and decodes content that's been hidden. Running both is better than either alone.</p>
-    <p class="soft">When fangscan flags something, you can look it up on VirusTotal in one click, straight from the app. Only the file's fingerprint is sent, and only when you click.</p>
+    <div><p class="soft">Upload a file to <a href="https://www.virustotal.com" target="_blank" rel="noopener noreferrer">VirusTotal</a> first. It's free, and it compares the file against dozens of antivirus engines, which mostly look for malware they already know. fangscan looks from a different angle: it runs risky scripts in a sandbox to watch what they actually do, and decodes content that's been hidden. Running both is better than either alone.</p>
+    <p class="soft">When fangscan flags something, you can look it up on VirusTotal in one click, straight from the app. Only the file's fingerprint is sent, and only when you click.</p></div>
   </section>
 
   <section id="limits" class="limits">

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="What it can't do: Limitations">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="22" y="22" width="17" height="70" rx="0" fill="#64756d"/>
+<rect x="47" y="22" width="17" height="70" rx="0" fill="#64756d"/>
+<rect x="72" y="22" width="17" height="70" rx="0" fill="none"/>
+<rect x="97" y="22" width="17" height="70" rx="0" fill="#64756d"/>
+<path d="M73 23h15v68H73z" fill="none" stroke="#ff5247" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">What it can't do</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">Limitations</text>
+</svg>

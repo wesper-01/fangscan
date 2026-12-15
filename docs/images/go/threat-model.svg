@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="How safe it is to run: Threat model">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M22 20h92v72h-92z" fill="none" stroke="#14e07e" stroke-width="2"/>
+<path d="M33 29h70v54h-70z" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M44 38h48v36h-48z" fill="none" stroke="#64756d" stroke-width="2"/>
+<circle cx="68" cy="56" r="6" fill="#ff5247"/>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">How safe it is to run</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">Threat model</text>
+</svg>

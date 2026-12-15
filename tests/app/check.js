@@ -1,6 +1,6 @@
 // Drives the running app through its server, as the window does.
 // Usage: run.ps1 starts this with the app's address and the watched folder. Needs the samples in harness/.
-const fs=require('fs'),url=new URL(process.argv[2]),key=url.searchParams.get('key'),H=__dirname+'/../../harness/',W=process.argv[3]+'/';
+const fs=require('fs'),os=require('os'),{spawnSync}=require('child_process'),url=new URL(process.argv[2]),key=url.searchParams.get('key'),H=__dirname+'/../../harness/',W=process.argv[3]+'/';
 const ask=async(p,b='')=>{const r=await fetch(url.origin+'/api/'+p,{method:'POST',headers:{'X-Key':key},body:b});return r.ok?r.json():{status:r.status}};
 const wait=ms=>new Promise(r=>setTimeout(r,ms)),hits=async()=>(await ask('hits')).hits.map(h=>h.path.split('\\').pop()).sort().join(',');
 // Waits half a minute, or longer where a busy PC needs it.
@@ -27,6 +27,9 @@ const check=(name,ok)=>{console.log(ok?'ok  ':'FAIL',name);if(!ok)process.exitCo
  check('files that trickle in are all checked ('+await got()+' of 30)',await got()===30);check('in a few scans, not one each ('+m+')',m<=5);
  const about=async()=>(await ask('hits')).hits.filter(h=>h.path.endsWith('locked.zip'));fs.copyFileSync(H+'suspicious/unguessed.zip.sample',W+'locked.zip');
  check('a ZIP with an unknown password is reported',await until(async()=>(await about()).length===1));await idle();const P=(await about())[0].path;
+ // An error in the page's own script looks like 'fangscan isn't running', and the checks above never open the page.
+ const edge=fs.mkdtempSync(os.tmpdir()+'/fangscan-edge-'),browser=[process.env.ProgramFiles+'/Google/Chrome/Application/chrome.exe',process.env['ProgramFiles(x86)']+'/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync),shown=!browser?'':spawnSync(browser,['--headless','--disable-gpu','--no-first-run','--user-data-dir='+edge,'--virtual-time-budget=6000','--dump-dom',url.href],{encoding:'utf8',timeout:60000,windowsHide:true}).stdout||'';
+ check('the window shows what was found and what was not fully checked',shown.includes('locked.zip')&&shown.includes('Not fully checked in the last scan</h2>'));try{fs.rmSync(edge,{recursive:true,force:true,maxRetries:5,retryDelay:500})}catch{}
  await ask('unlock',P+'|wrong');await wait(300);await idle();check('a wrong password changes nothing',(await about())[0]?.score===3);
  await ask('unlock',P+'|Correct-Horse');await wait(300);await idle();check('the right one shows what is inside',(await about()).some(h=>h.inside==='setup.exe'&&h.score>=5));
  check('the password is not kept',!fs.readdirSync(process.env.LOCALAPPDATA+'/fangscan').some(f=>f.endsWith('.txt')&&fs.readFileSync(process.env.LOCALAPPDATA+'/fangscan/'+f,'utf8').includes('Correct-Horse')));

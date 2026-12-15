@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="Run or add tests: Testing">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M24 30l7 7 12-13" fill="none" stroke="#14e07e" stroke-width="4"/>
+<rect x="54" y="27" width="60" height="6" rx="0" fill="#64756d"/>
+<path d="M24 57l7 7 12-13" fill="none" stroke="#64756d" stroke-width="4"/>
+<rect x="54" y="54" width="51" height="6" rx="0" fill="#64756d"/>
+<path d="M24 84l7 7 12-13" fill="none" stroke="#14e07e" stroke-width="4"/>
+<rect x="54" y="81" width="42" height="6" rx="0" fill="#64756d"/>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">Run or add tests</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">Testing</text>
+</svg>

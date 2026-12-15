@@ -27,3 +27,11 @@ The same look, for people who download mods and tools and don't know fangscan ye
 **Dial:** ENERGY 3 / RHYTHM 2 / MOTION 1. Nothing moves, so nothing distracts from the pictures of the real app. One full field of green, for the promise that matters most: files stay on the PC.
 
 Every sentence must be true today. No numbers about detection until it has been measured on real malware, no quotes nobody said.
+
+## The report
+
+The page `--html` writes uses the same block, labels and words as the app, so a result reads the same in both. The block is green only if something was really checked. What to do stands left, the reasons stand right.
+
+## The README and the docs
+
+Pictures carry the explanation, text only what has to be copied or read exactly. `node docs/images/draw.js` draws all of them in this palette. Every picture says in its alt text everything it shows, for people who can't see it.
