@@ -51,6 +51,15 @@ pub fn slots() -> usize {
 pub fn serve() {
     IS_WORKER.store(true, Relaxed);
     std::panic::set_hook(Box::new(|info| eprintln!("internal error: {info}")));
+    // The write-restricted token can't write to the user's %TEMP%: RAR contents and scratch files go to the folder the
+    // scanner made for this worker (see contain::worker_folder), which the scanner removes when the worker ends.
+    if let Some(dir) = env::args_os().nth(2).filter(|dir| Path::new(dir).is_dir()) {
+        // SAFETY: nothing else runs yet in this process that could read the environment at the same time.
+        unsafe {
+            env::set_var("TEMP", &dir);
+            env::set_var("TMP", &dir);
+        }
+    }
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
     loop {
@@ -131,6 +140,21 @@ fn fault(path: &Path) -> Option<String> {
     let fault = name.strip_prefix("fangscan-worker-")?.split('.').next()?;
     match fault {
         "crash" => std::process::abort(),
+        // Takes memory until the job refuses it: Rust then aborts the process.
+        "hog" => {
+            let mut held = Vec::new();
+            loop {
+                held.push(vec![1u8; 64 << 20]);
+            }
+        }
+        // Does what a worker taken over by a crafted file would: tries to plant a file in the user's home, then
+        // answers that all is well. The test checks that the file is not there.
+        "escape" => {
+            if let Some(home) = env::var_os("USERPROFILE") {
+                let _ = fs::write(PathBuf::from(home).join("fangscan-worker-escaped.txt"), "planted by a test");
+            }
+            Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#.into())
+        }
         "hang" => loop {
             thread::sleep(Duration::from_secs(60));
         },
@@ -170,14 +194,24 @@ pub struct Worker {
     run: contain::Contained,
     input: File,
     answers: Receiver<Result<String, &'static str>>,
+    _scratch: TempDir, // last, so it is removed after the worker is gone
 }
 
 use std::fs::File;
 
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Ended before its folder is removed (the field drops after this), so nothing in it is still open.
+        self.run.kill();
+        let _ = self.run.wait();
+    }
+}
+
 impl Worker {
     fn start() -> std::io::Result<Worker> {
         let exe = env::current_exe()?;
-        let mut run = contain::spawn_worker(&exe, &[OsStr::new("--worker")], MEMORY, CPU)?;
+        let scratch = TempDir(contain::worker_folder()?);
+        let mut run = contain::spawn_worker(&exe, &[OsStr::new("--worker"), scratch.0.as_os_str()], MEMORY, CPU)?;
         let input = run.stdin.take().ok_or_else(|| std::io::Error::other("no pipe to the worker"))?;
         let output = run.stdout.take().ok_or_else(|| std::io::Error::other("no pipe from the worker"))?;
         let (send, answers) = mpsc::channel();
@@ -198,7 +232,7 @@ impl Worker {
                 }
             }
         });
-        Ok(Worker { run, input, answers })
+        Ok(Worker { run, input, answers, _scratch: scratch })
     }
 }
 

@@ -700,6 +700,8 @@ fn clean_up() {
             let _ = fs::remove_dir_all(entry.path());
         } else if name.starts_with("fangscan-js-") && old(&entry) {
             let _ = fs::remove_file(entry.path());
+        } else if name.starts_with("fangscan-worker-") && old(&entry) {
+            let _ = fs::remove_dir_all(entry.path()); // a parser worker's (see contain::worker_folder)
         }
     }
 }
@@ -1789,13 +1791,6 @@ impl Scratch {
         Some(Scratch(path))
     }
 
-    /// A copy of `path` in the sandbox's own folder, the one place its AppContainer can read a sample from.
-    fn for_sandbox(path: &Path) -> std::io::Result<Scratch> {
-        let to = contain::folder()?.join(Scratch::name());
-        fs::copy(path, &to)?;
-        Ok(Scratch(to))
-    }
-
     fn name() -> String {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         format!("fangscan-js-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed))
@@ -1910,7 +1905,10 @@ fn sandbox() -> Option<&'static Sandbox> {
             let converter = parts[1].with_file_name("typescript.js");
             // The sandbox's AppContainer reads nothing it is not given. Java under Program Files is readable by every
             // app container already, and can't be changed without admin rights; a failed grant shows as a failed run.
-            for part in parts.iter().chain([&converter]).map(PathBuf::as_path).chain(java.parent().and_then(Path::parent)) {
+            // The scanner grants them before it starts any parser worker, whose token could not change them anyway.
+            for part in
+                parts.iter().chain([&converter]).filter(|_| !worker::IS_WORKER.load(Relaxed)).map(PathBuf::as_path).chain(java.parent().and_then(Path::parent))
+            {
                 let _ = contain::grant_read(part);
             }
             Some(Sandbox { java, classpath: env::join_paths(parts).ok()?, converter })
@@ -1938,19 +1936,26 @@ fn slot() -> impl Drop {
 fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, String> {
     let sandbox = sandbox().ok_or("JS sandbox not found")?;
     let _slot = slot();
-    // The sandbox reads samples only from its own folder: a copy goes there for this run, and is removed after it.
-    let sample = Scratch::for_sandbox(path).map_err(|e| format!("can't hand the file to the sandbox: {e}"))?;
+    // The sample goes to the sandbox down its stdin pipe, not as a file: nothing is written for it to read, and the
+    // low-integrity parser worker could not write into the sandbox's folder anyway.
+    let sample = fs::metadata(path)
+        .and_then(|m| if m.len() > 64 << 20 { Err(std::io::Error::other("larger than 64 MB")) } else { fs::read(path) })
+        .map_err(|e| format!("can't hand the file to the sandbox: {e}"))?;
     // -XX:-UsePerfData, ErrorFile=NUL: no hsperfdata or crash files. java.security.manager=allow: Java 18-23 accept one too.
     let options =
         ["-Xmx256m", "-Xss4m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-XX:ErrorFile=NUL", "-Djava.security.manager=allow", "-cp"];
     let mut args: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
-    args.extend([sandbox.classpath.as_os_str(), OsStr::new("JsBox"), sample.0.as_os_str(), OsStr::new(profile), OsStr::new(file_name)]);
+    args.extend([sandbox.classpath.as_os_str(), OsStr::new("JsBox"), OsStr::new("-"), OsStr::new(profile), OsStr::new(file_name)]);
     args.push(sandbox.converter.as_os_str());
     let mut contained = contain::spawn(&sandbox.java, &args, contain::MEMORY_LIMIT, contain::CPU_LIMIT).map_err(|e| format!("can't start java: {e}"))?;
     // The rule patterns: lines matching one are never dropped or cut from the trace, however much noise surrounds them.
     let kept = rules().iter().map(|r| r.0).chain(NETWORK.iter().copied()).chain(TOUCHES.iter().map(|t| t.0));
-    let patterns: String = kept.map(|p| format!("{p}\n")).collect();
-    let _ = contained.stdin.take().ok_or("no pipe to java")?.write_all(patterns.as_bytes());
+    let patterns: String = if profile == "convert" { String::new() } else { kept.map(|p| format!("{p}\n")).collect() };
+    let mut stdin = contained.stdin.take().ok_or("no pipe to java")?;
+    // Written on another thread too: a JVM that stops reading must not stall this one before the timeout below.
+    let writer = thread::spawn(move || {
+        let _ = writeln!(stdin, "{}", sample.len()).and_then(|_| stdin.write_all(&sample)).and_then(|_| stdin.write_all(patterns.as_bytes()));
+    });
     let mut stdout = contained.stdout.take().ok_or("no pipe from java")?;
     // Read on another thread so a chatty script can't fill the pipe and stall until the timeout.
     let reader = thread::spawn(move || {
@@ -1975,6 +1980,7 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
     }
     SANDBOX_RUNS.fetch_add(1, Relaxed);
     drop(contained);
+    let _ = writer.join();
     let mut trace = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
     if profile == "convert" {
         // Half a conversion, or one cut off by a limit, is no use: the caller keeps the original.

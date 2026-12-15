@@ -337,7 +337,7 @@ fn places_where(data: &[u8], size: usize, first: u8, second: u8, places: usize) 
         let end = places.min(block + 8);
         // A whole word must fit in the data at both places; near the end every place is checked.
         let maybe = end - block < 8 || block + size + 8 > data.len() || {
-            let x = word(block) ^ word(block + size) ^ LOW * u64::from(first);
+            let x = word(block) ^ word(block + size) ^ (LOW * u64::from(first));
             x.wrapping_sub(LOW) & !x & HIGH != 0
         };
         (block..if maybe { end } else { block }).filter(move |&at| fits(at))

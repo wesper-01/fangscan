@@ -45,6 +45,19 @@ const ATTRIBUTE_CHILD_PROCESS_POLICY: usize = 0x2_000E;
 const CHILD_PROCESS_RESTRICTED: u32 = 1;
 const TOKEN_QUERY: u32 = 0x8;
 const TOKEN_IS_APP_CONTAINER: i32 = 29;
+/// The worker's token: duplicated (2), assignable to a process (1), read (8) and its default ACL set (0x80).
+const TOKEN_FOR_WORKER: u32 = 0x1 | 0x2 | 0x8 | 0x80;
+const TOKEN_DEFAULT_DACL: i32 = 6;
+const DISABLE_MAX_PRIVILEGE: u32 = 0x1;
+const WRITE_RESTRICTED: u32 = 0x8;
+const TOKEN_PRIVILEGES: i32 = 3;
+const TOKEN_RESTRICTED_SIDS: i32 = 11;
+const TOKEN_LOGON_SID: i32 = 28;
+/// NT AUTHORITY\RESTRICTED: a write-restricted token may write only where this SID, the logon session's or
+/// Everyone's may too (Windows needs the last two to start the process). The user's own files, folders and registry
+/// keys let none of them; the folders fangscan makes for the worker let this one.
+pub const RESTRICTED: &str = "S-1-5-12";
+const EVERYONE: &str = "S-1-1-0";
 const ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
 const WAIT_TIMEOUT: u32 = 0x102;
 const INFINITE: u32 = u32::MAX;
@@ -182,7 +195,8 @@ fn folder_of(sid: *mut c_void) -> Option<PathBuf> {
 }
 
 /// The folder the sandbox process may read and write: everything it needs to read that is not granted to it with
-/// [`grant_read`] goes here, and nothing else does.
+/// [`grant_read`] goes here, and nothing else does. (Samples reach it through its stdin instead: see `detonate`.)
+#[cfg(test)]
 pub fn folder() -> io::Result<&'static Path> {
     Ok(&profile()?.folder)
 }
@@ -224,7 +238,7 @@ pub fn grant_read(path: &Path) -> io::Result<()> {
             return Ok(());
         }
         if error == 0 {
-            error = SetEntriesInAclW(1, &access, dacl, &mut new);
+            error = SetEntriesInAclW(1, &raw const access, dacl, &mut new);
         }
         if error == 0 {
             error = SetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), new, null_mut());
@@ -234,6 +248,43 @@ pub fn grant_read(path: &Path) -> io::Result<()> {
         error
     };
     if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error as i32)) }
+}
+
+/// A new, empty folder for one parser worker's temporary files, the one place its write-restricted token may write:
+/// [`RESTRICTED`] gets full control of it and of everything made in it.
+pub fn worker_folder() -> io::Result<PathBuf> {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fangscan-worker-{}-{n}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let mut sid = null_mut();
+    // SAFETY: a NUL-terminated constant; the SID is freed with LocalFree below.
+    if unsafe { ConvertStringSidToSidW(wide(OsStr::new(RESTRICTED)).as_ptr(), &mut sid) } == 0 {
+        return Err(failed("ConvertStringSidToSidW"));
+    }
+    let access = ExplicitAccess {
+        permissions: 0x001F_01FF, // FILE_ALL_ACCESS
+        mode: 1,                  // GRANT_ACCESS
+        inheritance: INHERIT,
+        trustee: Trustee { multiple: null_mut(), operation: 0, form: 0, kind: 0, name: sid },
+    };
+    let name = wide(dir.as_os_str());
+    let (mut dacl, mut descriptor, mut new) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: as in grant_read; every allocation is freed with LocalFree, as documented.
+    let error = unsafe {
+        let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
+        if error == 0 {
+            error = SetEntriesInAclW(1, &raw const access, dacl, &mut new);
+        }
+        if error == 0 {
+            error = SetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), new, null_mut());
+        }
+        LocalFree(new);
+        LocalFree(descriptor);
+        LocalFree(sid);
+        error
+    };
+    if error == 0 { Ok(dir) } else { Err(io::Error::from_raw_os_error(error as i32)) }
 }
 
 const READ: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
@@ -280,8 +331,11 @@ pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> i
 }
 
 /// Starts fangscan's parser worker in a job of its own: its memory and CPU time are capped, it dies with fangscan, and
-/// it inherits only its two pipes. It is NOT in an AppContainer: it reads the files being scanned as the user does, and
-/// starts the JavaScript sandbox (and tar.exe for RAR), so it may start processes; each sandbox has its own walls.
+/// it inherits only its two pipes. Its token has no privileges and is write-restricted (both checked once it exists,
+/// before it runs): it can read what the user can, but write only where [`RESTRICTED`] (or Everyone) may, which the
+/// user's own files, folders and registry keys don't allow. (Low integrity would be the usual wall, but at low integrity Windows also
+/// denies everything granted to the JavaScript sandbox's AppContainer, so the worker could not start it.) It is NOT in an AppContainer: it reads the files being scanned as the user
+/// does, and starts the JavaScript sandbox (and tar.exe for RAR), so it may start processes; each has its own walls.
 pub fn spawn_worker(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
     start(program, args, memory, cpu, None)
 }
@@ -354,7 +408,16 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     // SAFETY: every pointer is valid and NUL-terminated where required; `line` is writable, as CreateProcessW needs.
     // The worker keeps fangscan's own environment and folder (it needs FANGSCAN_PASSWORD, %LOCALAPPDATA% and %TEMP%).
     let (environment, folder) = if container.is_some() { (environment.as_ptr().cast(), folder.as_ptr()) } else { (null(), null()) };
-    let created = unsafe { CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, flags, environment, folder, &raw const startup.info, &mut info) };
+    let created = match container {
+        Some(_) => unsafe { CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, flags, environment, folder, &raw const startup.info, &mut info) },
+        None => {
+            let token = restricted_token()?;
+            // SAFETY: as above; the token is a restricted copy of fangscan's own, which needs no privilege to assign.
+            unsafe {
+                CreateProcessAsUserW(token.0, null(), line.as_mut_ptr(), null(), null(), 1, flags, environment, folder, &raw const startup.info, &mut info)
+            }
+        }
+    };
     if created == 0 {
         return Err(failed("CreateProcessW"));
     }
@@ -371,12 +434,18 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     // SAFETY: both handles are open.
     let joined = unsafe { AssignProcessToJobObject(contained.job.0, contained.process.0) } != 0;
     let error = io::Error::last_os_error();
-    let walled = joined && (container.is_none() || is_app_container(&contained.process));
+    let walled = joined && if container.is_some() { is_app_container(&contained.process) } else { is_write_restricted(&contained.process) };
     // SAFETY: the thread handle is open; resumed only once both walls are confirmed.
     if !walled || unsafe { ResumeThread(thread.0) } == u32::MAX {
         // SAFETY: a suspended process that never ran; the job may not hold it, so it is ended by its own handle.
         unsafe { TerminateProcess(contained.process.0, 1) };
-        let why = if !joined { format!("it could not join its job: {error}") } else { "its AppContainer was not confirmed".into() };
+        let why = if !joined {
+            format!("it could not join its job: {error}")
+        } else if container.is_some() {
+            "its AppContainer was not confirmed".into()
+        } else {
+            "its restricted token was not confirmed".into()
+        };
         return Err(io::Error::other(format!("could not contain the process: {why}")));
     }
     Ok(contained)
@@ -393,6 +462,115 @@ fn is_app_container(process: &Handle) -> bool {
     // SAFETY: TokenIsAppContainer is a DWORD.
     let ok = unsafe { GetTokenInformation(token.0, TOKEN_IS_APP_CONTAINER, (&raw mut value).cast(), 4, &mut size) } != 0;
     ok && value == 1
+}
+
+/// A copy of fangscan's own token with every privilege removed (but the one to pass through folders), that may
+/// write only where [`RESTRICTED`] may.
+fn restricted_token() -> io::Result<Handle> {
+    let (mut own, mut restricted) = (null_mut(), null_mut());
+    // SAFETY: the pseudo-handle of this process; each token handle is closed by Handle's drop.
+    if unsafe { OpenProcessToken(-1isize as *mut c_void, TOKEN_FOR_WORKER, &mut own) } == 0 {
+        return Err(failed("OpenProcessToken"));
+    }
+    let own = Handle(own);
+    let mut sid = null_mut();
+    // SAFETY: a NUL-terminated constant; the SID is freed with LocalFree, as documented.
+    if unsafe { ConvertStringSidToSidW(wide(OsStr::new(RESTRICTED)).as_ptr(), &mut sid) } == 0 {
+        return Err(failed("ConvertStringSidToSidW"));
+    }
+    // TOKEN_GROUPS holding the logon SID: a count, then one SID_AND_ATTRIBUTES that points into the same buffer.
+    let mut logon = [0u64; 16];
+    let mut size = 0;
+    // SAFETY: 128 bytes, 8-aligned, hold the one group and its SID.
+    if unsafe { GetTokenInformation(own.0, TOKEN_LOGON_SID, logon.as_mut_ptr().cast(), 128, &mut size) } == 0 || logon[0] as u32 != 1 {
+        // SAFETY: allocated by ConvertStringSidToSidW.
+        unsafe { LocalFree(sid) };
+        return Err(failed("GetTokenInformation(TokenLogonSid)"));
+    }
+    // Two SID_AND_ATTRIBUTES, with no attributes.
+    // Everyone too: without it Windows can't start the process (it dies in DLL start-up, 0xC0000142). The user's own
+    // files and keys don't let Everyone write; shared places such as C:\Users\Public may (see docs/THREAT-MODEL.md).
+    let mut everyone = null_mut();
+    // SAFETY: a NUL-terminated constant; the SID is freed with LocalFree below.
+    if unsafe { ConvertStringSidToSidW(wide(OsStr::new(EVERYONE)).as_ptr(), &mut everyone) } == 0 {
+        // SAFETY: allocated by ConvertStringSidToSidW.
+        unsafe { LocalFree(sid) };
+        return Err(failed("ConvertStringSidToSidW"));
+    }
+    // Three SID_AND_ATTRIBUTES, with no attributes.
+    let restrict = [sid as usize, 0, logon[1] as usize, 0, everyone as usize, 0];
+    // SAFETY: three restricting SIDs, valid for the call; no SIDs disabled and no privileges listed:
+    // DISABLE_MAX_PRIVILEGE removes them all.
+    let made =
+        unsafe { CreateRestrictedToken(own.0, DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED, 0, null(), 0, null(), 3, restrict.as_ptr().cast(), &mut restricted) }
+            != 0;
+    // SAFETY: allocated by ConvertStringSidToSidW; the new token holds its own copy.
+    unsafe { LocalFree(everyone) };
+    let mut error = if made { None } else { Some(failed("CreateRestrictedToken")) };
+    let restricted = Handle(restricted);
+    // What the worker makes for itself (its threads, its sections) gets the token's default ACL, which names only the
+    // user: unless the restricting SIDs are added, it could not write to its own objects and dies starting up.
+    if error.is_none() {
+        let mut buffer = [0u64; 128];
+        let grant = |name| ExplicitAccess {
+            permissions: 0x1000_0000, // GENERIC_ALL
+            mode: 1,                  // GRANT_ACCESS
+            inheritance: 0,
+            trustee: Trustee { multiple: null_mut(), operation: 0, form: 0, kind: 0, name },
+        };
+        let entries = [grant(sid), grant(logon[1] as *mut c_void)];
+        let mut new = null_mut();
+        // SAFETY: 1 KB, 8-aligned, holds TOKEN_DEFAULT_DACL and the ACL it points to; the new ACL is freed below.
+        let set = unsafe {
+            GetTokenInformation(restricted.0, TOKEN_DEFAULT_DACL, buffer.as_mut_ptr().cast(), 1024, &mut size) != 0
+                && SetEntriesInAclW(2, entries.as_ptr(), buffer[0] as *mut c_void, &mut new) == 0
+                && SetTokenInformation(restricted.0, TOKEN_DEFAULT_DACL, (&raw const new).cast(), size_of::<usize>() as u32) != 0
+        };
+        if !set {
+            error = Some(failed("SetTokenInformation(TokenDefaultDacl)"));
+        }
+        // SAFETY: null, or allocated by SetEntriesInAclW.
+        unsafe { LocalFree(new) };
+    }
+    // SAFETY: allocated by ConvertStringSidToSidW.
+    unsafe { LocalFree(sid) };
+    match error {
+        None => Ok(restricted),
+        Some(error) => Err(error),
+    }
+}
+
+/// Whether a process's token is write-restricted to [`RESTRICTED`], a logon SID and Everyone alone, and holds no privilege but the one to pass
+/// through folders (SeChangeNotifyPrivilege, LUID 23).
+fn is_write_restricted(process: &Handle) -> bool {
+    let mut token = null_mut();
+    // SAFETY: the process handle is open; the token handle is closed by Handle's drop.
+    if unsafe { OpenProcessToken(process.0, TOKEN_QUERY, &mut token) } == 0 {
+        return false;
+    }
+    let token = Handle(token);
+    let mut buffer = [0u64; 64];
+    let mut size = 0;
+    // SAFETY: 512 bytes, 8-aligned. TOKEN_GROUPS: a count, then SID_AND_ATTRIBUTES pointing into the buffer.
+    let restricted = unsafe {
+        GetTokenInformation(token.0, TOKEN_RESTRICTED_SIDS, buffer.as_mut_ptr().cast(), 512, &mut size) != 0 && buffer[0] as u32 == 3 && {
+            let text = |sid: u64| {
+                let mut text = null_mut();
+                let ok = ConvertSidToStringSidW(sid as *mut c_void, &mut text) != 0;
+                let found = if ok { String::from_utf16_lossy(std::slice::from_raw_parts(text, wcslen(text))) } else { String::new() };
+                LocalFree(text.cast());
+                found
+            };
+            text(buffer[1]) == RESTRICTED && text(buffer[3]).starts_with("S-1-5-5-") && text(buffer[5]) == EVERYONE
+        }
+    };
+    // SAFETY: as above. TOKEN_PRIVILEGES: a u32 count, then 12-byte LUID_AND_ATTRIBUTES.
+    let privileges = unsafe { GetTokenInformation(token.0, TOKEN_PRIVILEGES, buffer.as_mut_ptr().cast(), 512, &mut size) } != 0 && {
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast(), 512) };
+        let count = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+        count <= 40 && (0..count).all(|i| u32::from_le_bytes(bytes[4 + 12 * i..8 + 12 * i].try_into().unwrap()) == 23)
+    };
+    restricted && privileges
 }
 
 /// A pipe as (read end, write end); the child's end is made inheritable.
@@ -657,6 +835,31 @@ unsafe extern "system" {
     fn GetTokenInformation(token: *mut c_void, class: i32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
     fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
     fn ConvertStringSidToSidW(text: *const u16, sid: *mut *mut c_void) -> i32;
+    fn CreateRestrictedToken(
+        token: *mut c_void,
+        flags: u32,
+        disable_count: u32,
+        disable: *const c_void,
+        delete_count: u32,
+        delete: *const c_void,
+        restrict_count: u32,
+        restrict: *const c_void,
+        new: *mut *mut c_void,
+    ) -> i32;
+    fn SetTokenInformation(token: *mut c_void, class: i32, info: *const c_void, size: u32) -> i32;
+    fn CreateProcessAsUserW(
+        token: *mut c_void,
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *const c_void,
+        thread_attributes: *const c_void,
+        inherit: i32,
+        flags: u32,
+        environment: *const c_void,
+        directory: *const u16,
+        startup: *const StartupInfo,
+        info: *mut ProcessInformation,
+    ) -> i32;
     fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
     fn EqualSid(a: *mut c_void, b: *mut c_void) -> i32;
     fn GetNamedSecurityInfoW(
@@ -767,6 +970,50 @@ mod tests {
         let out = contained(&["write", inside.to_str().unwrap()]);
         assert!(out.contains("wrote") && inside.exists(), "the probe can't write at all: {out}");
         std::fs::remove_file(inside).unwrap();
+    }
+
+    /// Runs a command line the way the parser worker is started, and waits for it.
+    fn as_worker(line: &str) -> String {
+        let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+        let mut run = spawn_worker(&cmd, &[OsStr::new("/c"), OsStr::new(line)], 256 << 20, Duration::from_secs(20)).unwrap();
+        drop(run.stdin.take());
+        let mut out = String::new();
+        run.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        run.wait().unwrap();
+        out
+    }
+
+    #[test]
+    fn the_worker_token_is_write_restricted_without_privileges() {
+        let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+        let run = spawn_worker(&cmd, &[OsStr::new("/c"), OsStr::new("exit")], 256 << 20, Duration::from_secs(20)).unwrap();
+        assert!(is_write_restricted(&run.process));
+        // and the check is not one that passes anything: fangscan's own token fails it
+        let own = Handle(-1isize as *mut c_void);
+        assert!(!is_write_restricted(&own));
+        std::mem::forget(own); // a pseudo-handle, not to be closed
+        run.wait().unwrap();
+    }
+
+    #[test]
+    fn the_worker_cannot_write_to_the_users_files() {
+        let id = std::process::id();
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        let outside = std::env::temp_dir().join(format!("fangscan-worker-wrote-{id}.txt"));
+        let documents = home.join(format!("fangscan-worker-wrote-{id}.txt"));
+        for path in [&outside, &documents] {
+            as_worker(&format!("echo x>{}", path.display()));
+            assert!(!path.exists(), "the worker wrote {}", path.display());
+        }
+        let own = worker_folder().unwrap();
+        let inside = own.join("written.txt");
+        as_worker(&format!("echo x>{}", inside.display()));
+        assert!(inside.exists(), "the test proves nothing: it can't write even in its own folder");
+        std::fs::remove_dir_all(own).unwrap();
+        // Nor change the user's registry.
+        as_worker(r"reg add HKCU\Software\fangscan-worker-test /f");
+        let made = Command::new("reg").args(["query", r"HKCU\Software\fangscan-worker-test"]).output().unwrap();
+        assert!(!made.status.success(), "the worker changed the registry");
     }
 
     #[test]

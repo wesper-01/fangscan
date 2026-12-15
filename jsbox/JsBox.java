@@ -1,6 +1,8 @@
 import org.mozilla.javascript.*;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -139,12 +141,28 @@ public class JsBox {
         Exit(String how) { super(how, null, false, false); }
     }
 
+    static final int MAX_SAMPLE = 64 << 20;
+
+    static byte[] sample(InputStream in) throws IOException {
+        StringBuilder line = new StringBuilder();
+        for (int b = in.read(); b != '\n'; b = in.read()) {
+            if (b < '0' || b > '9' || line.length() > 9) throw new IOException("no sample length");
+            line.append((char) b);
+        }
+        int size = Integer.parseInt(line.toString());
+        if (size > MAX_SAMPLE) throw new IOException("sample too large");
+        byte[] raw = in.readNBytes(size);
+        if (raw.length != size) throw new IOException("sample cut short");
+        return raw;
+    }
+
     @SuppressWarnings("removal") // SecurityManager: present in the bundled Java 17, removed from newer Java
     public static void main(String[] args) throws Exception {
         out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
-        Path file = Path.of(args[0]);
         profile = machine(args[1].equals("convert") ? "pc" : args[1], args[2]);
-        byte[] raw = Files.readAllBytes(file);
+        // The sample comes first on stdin: its length on a line of its own, then that many bytes. "-" is the only
+        // first argument fangscan passes; a path is still accepted for running the sandbox by hand.
+        byte[] raw = args[0].equals("-") ? sample(System.in) : Files.readAllBytes(Path.of(args[0]));
         String src = raw.length >= 2 && raw[0] == (byte) 0xFF && raw[1] == (byte) 0xFE
             ? new String(raw, 2, raw.length - 2, StandardCharsets.UTF_16LE)
             : new String(raw, StandardCharsets.UTF_8);

@@ -271,7 +271,10 @@ fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
         return;
     }
     let dir = fresh("worker");
-    let faults = ["crash", "hang", "garbage", "huge", "deep", "elsewhere", "label", "clean"];
+    let planted = PathBuf::from(std::env::var_os("USERPROFILE").unwrap()).join("fangscan-worker-escaped.txt");
+    let _ = fs::remove_file(&planted);
+    fs::write(dir.join("fangscan-worker-escape.zip"), zip(&[("readme.txt", b"hello")])).unwrap();
+    let faults = ["crash", "hog", "hang", "garbage", "huge", "deep", "elsewhere", "label", "clean"];
     for fault in faults {
         fs::write(dir.join(format!("fangscan-worker-{fault}.zip")), zip(&[("readme.txt", b"hello")])).unwrap();
     }
@@ -288,6 +291,8 @@ fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
     assert!(!scan.unchecked(&dir.join("fangscan-worker-clean.zip")), "{}", scan.text);
     assert_eq!(scan.verdict(&dir.join("zz-after.zip")), "LIKELY MALWARE", "{}", scan.text);
     assert!(scan.text.contains("took longer than 3 s"), "{}", scan.text);
+    // A worker taken over can't write to the user's files: its token is write-restricted (see contain::spawn_worker).
+    assert!(!planted.exists(), "the worker wrote {}", planted.display());
     assert!(started.elapsed() < std::time::Duration::from_secs(120), "a hung worker held up the scan");
     assert_eq!(scan.code, 1, "{}", scan.text);
 }
