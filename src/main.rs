@@ -523,7 +523,7 @@ fn main() {
     BIG_SCAN.store(files.len() > THOROUGH, Relaxed);
     let sandbox = sandbox().is_some();
     if !sandbox {
-        eprintln!("warning: JS sandbox not found (needs Java), JavaScript gets static checks only");
+        eprintln!("warning: JS sandbox not available (Java is missing, or it was not built from the current source), JavaScript gets static checks only");
     }
 
     let next = AtomicUsize::new(0);
@@ -1798,7 +1798,7 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
         let talks = ["fetch(", "sendbeacon", "new image", "xmlhttprequest", "websocket", "('http", "(\"http", "axios"].iter().any(|p| text.contains(p));
         let wants_run = odd || reads_secrets && talks || WINDOWS_API.iter().any(|p| text.contains(p));
         if wants_run && !sandbox && JS_EXTS.contains(&ext) {
-            f.unchecked.push("JavaScript sandbox not available (no Java found): this script was only checked statically".into());
+            f.unchecked.push("JavaScript sandbox not available (Java is missing, or the sandbox was not built from the current source): this script was only checked statically".into());
         }
         if js && wants_run {
             if !allowed() {
@@ -2139,11 +2139,21 @@ struct Sandbox {
 /// the build folder, nor run whatever Java or class files sit at that path on another PC.
 #[cfg(debug_assertions)]
 fn dev_sandbox() -> Option<(PathBuf, Vec<PathBuf>)> {
-    let out = PathBuf::from(env!("OUT_DIR"));
-    let parts = vec![out.clone(), Path::new(env!("CARGO_MANIFEST_DIR")).join("jsbox").join("rhino.jar")];
+    built_sandbox(Path::new(env!("OUT_DIR")), Path::new(env!("CARGO_MANIFEST_DIR")))
+}
+
+/// Only classes that build.rs made from exactly the current source. Cargo goes by file dates, so it misses a source
+/// replaced by an older file, and nothing rebuilds a scanner that is started again after an edit.
+#[cfg(debug_assertions)]
+fn built_sandbox(out: &Path, project: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let (classes, jsbox) = (out.join("jsbox"), project.join("jsbox"));
+    let made_from = fs::read(classes.join("JsBox.java")).ok()?;
+    if !classes.join("JsBox.class").exists() || made_from != fs::read(jsbox.join("JsBox.java")).ok()? {
+        return None;
+    }
     // A full path: the sandbox process is started with no search path of its own.
     let java = env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join("java.exe")).find(|java| java.is_file())?;
-    out.join("JsBox.class").exists().then_some((java, parts))
+    Some((java, vec![classes, jsbox.join("rhino.jar")]))
 }
 
 #[cfg(not(debug_assertions))]
@@ -2413,7 +2423,7 @@ mod tests {
 
     #[test]
     fn flags_disguised_and_obfuscated_files() {
-        assert!(sandbox().is_some(), "JsBox.class missing: javac didn't run in build.rs");
+        assert!(sandbox().is_some(), "no sandbox: Java is missing, or JsBox.java changed without a rebuild (save it again, then build)");
         let dir = temp_dir("flags");
         let bytes = AtomicU64::new(0);
         // Harmless dropper look-alike whose payload only exists after decoding, so "WScript.Shell" is invisible statically.
@@ -2545,6 +2555,27 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         assert!(code.is_err(), "a crash passed as a conversion: {code:?}");
         let f = scan_file(&script, true, &AtomicU64::new(0)).unwrap();
         assert!(f.unchecked.iter().any(|u| u.contains("static checks only")), "{:?}", f.unchecked);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn sandbox_classes_run_only_with_the_source_they_were_made_from() {
+        let dir = temp_dir("stale-classes");
+        let (out, project) = (dir.join("out"), dir.join("project"));
+        for folder in [&out, &project] {
+            fs::create_dir_all(folder.join("jsbox")).unwrap();
+        }
+        let (class, record) = (out.join("jsbox").join("JsBox.class"), out.join("jsbox").join("JsBox.java"));
+        fs::write(project.join("jsbox").join("JsBox.java"), "new").unwrap();
+        fs::write(&class, "").unwrap();
+        assert!(built_sandbox(&out, &project).is_none(), "classes of unknown origin");
+        fs::write(&record, "old").unwrap();
+        assert!(built_sandbox(&out, &project).is_none(), "classes of another source");
+        fs::write(&record, "new").unwrap();
+        assert!(built_sandbox(&out, &project).is_some());
+        fs::remove_file(&class).unwrap();
+        assert!(built_sandbox(&out, &project).is_none(), "no classes");
         fs::remove_dir_all(&dir).unwrap();
     }
 

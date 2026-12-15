@@ -144,7 +144,7 @@ cargo test             # scanner, sandbox, app, synthetic and harness tests (see
 ## Detection harness
 
 ```powershell
-cargo test --release --test harness   # scorecard only; plain `cargo test` runs it too
+cargo test --test harness   # scorecard only; plain `cargo test` runs it too (not --release, which has no sandbox)
 ```
 
 It copies every sample to a temporary folder, scans them with the real `fangscan` binary, and prints a line per sample plus "Caught N of M malicious samples, F false alarms, W wrong verdicts". It fails if any verdict is wrong, so run it after every rule change.

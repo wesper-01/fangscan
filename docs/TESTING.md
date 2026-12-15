@@ -7,9 +7,12 @@ No test uses real malware, and none should. Every sample is harmless: it copies 
 | Command | What it checks | Needs |
 |---|---|---|
 | `cargo test --bins --lib` | Unit tests: parsers, rules, signatures, the job object, the sandbox (escape attempts, timeouts, memory hog, Java access), the fuzz smoke test | Java 17 for the sandbox tests |
+| `cargo test --test build_script` | The real `build.rs` in a small project, debug and release: a sandbox that does not compile or a missing JDK stops the build, no classes of an earlier build are left, an edit during the build is noticed, an unchanged build compiles nothing | JDK 17 |
 | `cargo test --test synthetic` | End to end on the real binary, with samples **built at test time** by `tests/synthetic.rs`: benign files, disguised and obfuscated scripts, archive edge cases (nested, path climbing, too deep, cut, fake, lying sizes), sandbox escapes, no Java, signed programs | Java 17 |
 | `cargo test --test harness` | Scorecard on labelled samples in `harness/` | `harness/clean/` is in git; the malicious samples are kept off GitHub and live only on the developer's PC. Without them it prints SKIPPED and passes. **Not reproducible from a clone.** |
 | `.\tests\app\run.ps1`, `.\tests\setup\run.ps1`, `.\tests\shield\run.ps1` | The running app, installer, and PowerShell shield | Node, a built package; not run in CI |
+
+Cargo notices a changed `jsbox/JsBox.java` by its date, so a file replaced by an **older** one (a restored backup) is not compiled again. A debug build then refuses its old sandbox classes: scripts are reported as not fully checked and the sandbox tests fail. Save `JsBox.java` again and rebuild. Release builds never use these classes; `package.ps1` compiles its own.
 
 ## Fuzzing
 

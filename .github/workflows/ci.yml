@@ -47,6 +47,9 @@ jobs:
       - name: Unit and sandbox tests
         run: cargo test --locked --bins --lib
 
+      - name: Build script tests
+        run: cargo test --locked --test build_script
+
       - name: Synthetic end-to-end tests
         run: cargo test --locked --test synthetic
 
