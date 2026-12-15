@@ -1,5 +1,8 @@
 //! The Windows functions the app needs: the taskbar icon with its menu and messages, file pickers, folder watching, and
-//! keeping to one copy of the app. Everything unsafe in the app is in here.
+//! keeping to one copy of the app. The installer's window is in win/setup_window.rs.
+
+mod setup_window;
+pub use setup_window::{Step, Words, set_up};
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};

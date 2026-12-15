@@ -120,7 +120,7 @@ fn main() {
     if removing || packed.is_some() {
         win::only_windows_dlls();
         let done = match packed {
-            Some(files) if !removing => files.and_then(|f| setup::install(&f, quiet)),
+            Some(files) if !removing => files.and_then(|f| setup::install(f, quiet)),
             _ => setup::remove(quiet),
         };
         if let (Err(e), false) = (&done, quiet) {

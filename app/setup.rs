@@ -48,30 +48,52 @@ fn find_packed(mut file: File) -> Option<Result<Vec<u8>, String>> {
 }
 
 /// False if the user changed their mind.
-pub fn install(files: &[u8], quiet: bool) -> Result<bool, String> {
-    let home = home()?;
-    let update = home.join("Fangscan.exe").is_file();
-    let question = if update {
-        format!("Replace the installed fangscan with version {VERSION}?\n\nYour settings, reports and quarantine stay as they are.")
-    } else {
-        format!(
-            "Install fangscan {VERSION}?\n\nIt checks new files in Downloads and Desktop, and starts with Windows. You can change both in its Settings.\n\nTo remove it later, go to Windows Settings > Apps."
-        )
-    };
-    if !quiet && !win::sure(&question, true) {
-        return Ok(false);
+pub fn install(files: Vec<u8>, quiet: bool) -> Result<bool, String> {
+    let update = home()?.join("Fangscan.exe").is_file();
+    if quiet {
+        return put_in_place(&files, update, &|_, _| {}).map(|_| true);
     }
+    let words = if update {
+        win::Words {
+            title: format!("Update to fangscan {VERSION}"),
+            text: "Your settings, reports and quarantine stay as they are.",
+            note: "",
+            button: "Update and open",
+        }
+    } else {
+        win::Words {
+            title: format!("Install fangscan {VERSION}"),
+            text: "It checks new files in Downloads and Desktop, and starts with Windows. You can change both in its Settings.",
+            note: "To remove it later, go to Windows Settings > Apps.",
+            button: "Install and open",
+        }
+    };
+    win::set_up(
+        &words,
+        Box::new(move |step| {
+            let program = put_in_place(&files, update, step)?;
+            step("Opening fangscan", 100);
+            Command::new(&program).current_dir(home()?).spawn().map_err(|e| format!("it is installed, but doesn't start: {e}"))?;
+            Ok(())
+        }),
+    )
+}
 
+/// Gives the path of the installed program.
+fn put_in_place(files: &[u8], update: bool, step: win::Step) -> Result<PathBuf, String> {
+    let home = home()?;
     // Everything is unpacked next to the old version first, so that a full disk or a broken download harms nothing.
     let (new, old) = (home.with_extension("new"), home.with_extension("old"));
     for left in [&new, &old] {
         clear(left)?;
     }
+    step("Unpacking", 15);
     fs::create_dir_all(&new).map_err(|e| format!("can't create {}: {e}", new.display()))?;
     if let Err(e) = unpack(files, &new) {
         let _ = clear(&new);
         return Err(e);
     }
+    step("Putting the files in place", 65);
     win::close_other();
     let swapped = (|| {
         if home.exists() {
@@ -85,6 +107,7 @@ pub fn install(files: &[u8], quiet: bool) -> Result<bool, String> {
     }
     let _ = clear(&old);
 
+    step("Adding it to the Start menu", 85);
     let program = home.join("Fangscan.exe");
     win::make_shortcut(&shortcut()?, &program, "Checks new downloads for malware")?;
     let path = program.to_string_lossy();
@@ -105,10 +128,7 @@ pub fn install(files: &[u8], quiet: bool) -> Result<bool, String> {
     if !update {
         super::start_with_windows(&program, Some(true)); // an update leaves it as the user wants it
     }
-    if !quiet {
-        Command::new(&program).current_dir(&home).spawn().map_err(|e| format!("it is installed, but doesn't start: {e}"))?;
-    }
-    Ok(true)
+    Ok(program)
 }
 
 fn unpack(files: &[u8], to: &Path) -> Result<(), String> {

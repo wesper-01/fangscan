@@ -15,7 +15,7 @@ The main screen has one job: is there something I need to deal with? The block a
 | Dark text `#05130c` on the block | One ink per block makes it look like a sign, and it is easy to read |
 | Bahnschrift for headlines | DIN, the lettering of machines and signs: exact and solid. Comes with Windows, so the app stays offline |
 | Segoe UI for text | What Windows itself uses, easy to read when small |
-| The fangs | The one motif: the mark and the mouth that closes during a scan. They turn green when they work |
+| The fangs | The one motif: the mark, the mouth that closes during a scan, and the setup window, where they fill up. They turn green when they work |
 | Meter marks | Each mark is one file: more waiting files push the needle further into its zone |
 | Corners of 4 px | Exact edges; nothing is a pill except the on/off switches |
 | Hairlines instead of cards | Lists are read top to bottom; a box per row would shout |
