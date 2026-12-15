@@ -1,3 +1,5 @@
+[README](../README.md) | [Guide](GUIDE.md) | [How it checks files](DETECTION.md) | [Limits](LIMITATIONS.md) | [Architecture](ARCHITECTURE.md) | [Threat model](THREAT-MODEL.md) | [Testing](TESTING.md) | [Licensing](LICENSING.md)
+
 # Licensing report
 
 **This repository has no licence.** Without one, nobody else has the right to copy, change or share the code, so the project is **not open source** yet. Nothing in this pass adds a licence or decides one; that is the owner's decision, ideally with legal advice. This page lists what has to be settled.

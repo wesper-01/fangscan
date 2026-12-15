@@ -1,3 +1,5 @@
+[README](../README.md) | [Guide](GUIDE.md) | [How it checks files](DETECTION.md) | [Limits](LIMITATIONS.md) | [Architecture](ARCHITECTURE.md) | [Threat model](THREAT-MODEL.md) | [Testing](TESTING.md) | [Licensing](LICENSING.md)
+
 # Testing
 
 No test uses real malware, and none should. Every sample is harmless: it copies a trick, not its damage, and any web address in it is `203.0.113.7` (reserved for documentation, RFC 5737).
@@ -64,3 +66,34 @@ JavaScript sandbox, same PC:
 | that script plus one using classes and `async` (conversion) | 6 | 2.6-2.7 s | 311 MB |
 
 The memory figure is what Windows charged to the process (committed memory), which includes the JVM's reserved heap; it is well under the 768 MB cap.
+
+## The detection harness
+
+```powershell
+cargo test --test harness   # scorecard only; plain `cargo test` runs it too (not --release, which has no sandbox)
+```
+
+It copies every sample to a temporary folder, scans them with the real `fangscan` binary, and prints a line per sample plus "Caught N of M malicious samples, F false alarms, W wrong verdicts". It fails if any verdict is wrong, so run it after every rule change.
+
+The folder a sample sits in is the verdict it must get:
+
+| Folder | Must get |
+|---|---|
+| `harness/clean/` | not flagged |
+| `harness/suspicious/` | flagged, at least Suspicious |
+| `harness/malware/` | Likely malware |
+| `harness/evasive/` | Likely malware and evasive, naming what it hides from |
+| `harness/attacks/` | The same, although the sample also attacks the sandbox itself |
+
+The attack samples try to break out of the sandbox, flood its log, forge log lines, hang it, exhaust its memory, break its hooks, unmask it as a fake Windows, hide code in comments, and avoid being sandboxed at all. They all carry the same harmless payload behind a VM check, so seeing through one proves that attack failed. The harness also fails if a sample manages to write a file outside the sandbox.
+
+Only `harness/clean/` is in the repository. `tests/synthetic.rs` builds its own harmless samples at test time, so it runs from a fresh clone. The fake malware is harmless, but GitHub and antivirus tools may object to it, so it is kept on the developer's PC. Without it the harness says it was skipped.
+
+To add a sample:
+
+- Name it `<real name>.sample`, for example `invoice.pdf.js.sample`, so nothing in the repo runs on a double-click. Write `{RLO}` where the name needs the right-to-left override character.
+- Keep it harmless: copy the trick, not the damage. Point downloads at `203.0.113.7`, an address reserved for documentation that goes nowhere.
+- Keep the words in comments neutral. A comment that says "curl | sh" matches a rule and hides whether the code itself is caught.
+- Samples encoded by machine come from `harness/generate.js`: change them there and run `node harness/generate.js`.
+- Write it with an editor rather than a shell command: Windows Defender blocks command lines containing tricks like `certutil -urlcache`.
+- A real false alarm or a missed sample goes in the matching folder first, then the rule gets fixed until the harness passes.

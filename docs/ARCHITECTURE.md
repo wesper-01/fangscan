@@ -1,3 +1,5 @@
+[README](../README.md) | [Guide](GUIDE.md) | [How it checks files](DETECTION.md) | [Limits](LIMITATIONS.md) | [Architecture](ARCHITECTURE.md) | [Threat model](THREAT-MODEL.md) | [Testing](TESTING.md) | [Licensing](LICENSING.md)
+
 # Architecture
 
 fangscan has three programs, one scanner library-in-a-binary, and one Java class. Nothing goes online.
