@@ -1906,10 +1906,16 @@ fn sandbox() -> Option<&'static Sandbox> {
             // The sandbox's AppContainer reads nothing it is not given. Java under Program Files is readable by every
             // app container already, and can't be changed without admin rights; a failed grant shows as a failed run.
             // The scanner grants them before it starts any parser worker, whose token could not change them anyway.
-            for part in
-                parts.iter().chain([&converter]).filter(|_| !worker::IS_WORKER.load(Relaxed)).map(PathBuf::as_path).chain(java.parent().and_then(Path::parent))
-            {
-                let _ = contain::grant_read(part);
+            if !worker::IS_WORKER.load(Relaxed) {
+                let java_root = java.parent().and_then(Path::parent);
+                for part in parts.iter().chain([&converter]).map(PathBuf::as_path).chain(java_root) {
+                    let _ = contain::grant_read(part);
+                }
+                // Build outputs and runtimes may sit below directories an AppContainer cannot traverse by default.
+                // Grant only FILE_TRAVERSE on each ancestor; the files and runtime folders above get read access.
+                for parent in parts.iter().chain([&converter]).map(PathBuf::as_path).chain(java_root).flat_map(|path| path.ancestors().skip(1)) {
+                    let _ = contain::grant_traverse(parent);
+                }
             }
             Some(Sandbox { java, classpath: env::join_paths(parts).ok()?, converter })
         })

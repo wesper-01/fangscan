@@ -233,7 +233,53 @@ pub fn grant_read(path: &Path) -> io::Result<()> {
     // SAFETY: `name` is NUL-terminated; the descriptor and the new ACL are freed below with LocalFree, as documented.
     let error = unsafe {
         let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
-        if error == 0 && allows(dacl, sid, folder) {
+        if error == 0 && allows(dacl, sid, folder, READ) {
+            LocalFree(descriptor);
+            return Ok(());
+        }
+        if error == 0 {
+            error = SetEntriesInAclW(1, &raw const access, dacl, &mut new);
+        }
+        if error == 0 {
+            error = SetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), new, null_mut());
+        }
+        LocalFree(new);
+        LocalFree(descriptor);
+        error
+    };
+    if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error as i32)) }
+}
+
+/// Lets the sandbox traverse a parent directory to reach a granted runtime folder, without exposing its contents.
+pub fn grant_traverse(path: &Path) -> io::Result<()> {
+    let sid = profile()?.sid;
+    let name = wide(path.as_os_str());
+    let access = ExplicitAccess {
+        permissions: TRAVERSE,
+        mode: 1, // GRANT_ACCESS
+        inheritance: 0,
+        trustee: Trustee { multiple: null_mut(), operation: 0, form: 0, kind: 0, name: sid },
+    };
+    // Keep ACL updates serialized with grant_read so concurrent scanners cannot overwrite one another's ACEs.
+    // SAFETY: the name is NUL-terminated; the handle is closed by Handle's drop.
+    let lock = Handle(unsafe { CreateMutexW(null(), 0, wide(OsStr::new("Local\\fangscan-sandbox-grant")).as_ptr()) });
+    // SAFETY: the handle is open, or null, which the wait refuses; an abandoned mutex (0x80) is still ours.
+    if lock.0.is_null() || !matches!(unsafe { WaitForSingleObject(lock.0, 60_000) }, 0 | 0x80) {
+        return Err(failed("CreateMutexW"));
+    }
+    struct Release<'a>(&'a Handle);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            // SAFETY: this thread holds the mutex.
+            unsafe { ReleaseMutex(self.0.0) };
+        }
+    }
+    let _held = Release(&lock);
+    let (mut dacl, mut descriptor, mut new) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: `name` is NUL-terminated; each ACL and descriptor is freed below with LocalFree.
+    let error = unsafe {
+        let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
+        if error == 0 && allows(dacl, sid, false, TRAVERSE) {
             LocalFree(descriptor);
             return Ok(());
         }
@@ -288,13 +334,14 @@ pub fn worker_folder() -> io::Result<PathBuf> {
 }
 
 const READ: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
+const TRAVERSE: u32 = 0x20; // FILE_TRAVERSE
 const INHERIT: u32 = 3; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 
-/// Whether `dacl` already lets the sandbox (its own SID, or ALL APPLICATION PACKAGES) read, and for a folder, read
-/// what is in it. Deny entries are not looked at: if one blocks it, the sandbox fails to start, and says so.
+/// Whether `dacl` already grants the requested permissions to the sandbox (its own SID, or ALL APPLICATION PACKAGES).
+/// For a readable folder, its ACE must also cover children. Deny entries are not checked: a blocked launch fails closed.
 ///
 /// SAFETY: `dacl` is null or a valid ACL, and `sid` a valid SID.
-unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
+unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool, permissions: u32) -> bool {
     if dacl.is_null() {
         return true; // no DACL: everyone has full access
     }
@@ -315,7 +362,10 @@ unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
             }
             let (flags, mask) = (*ace.add(1) as u32, ace.add(4).cast::<u32>().read_unaligned());
             let who = ace.add(8).cast::<c_void>();
-            mask & READ == READ && flags & 8 == 0 && (!folder || flags & INHERIT == INHERIT) && (EqualSid(who, sid) != 0 || EqualSid(who, packages) != 0)
+            mask & permissions == permissions
+                && flags & 8 == 0
+                && (!folder || flags & INHERIT == INHERIT)
+                && (EqualSid(who, sid) != 0 || EqualSid(who, packages) != 0)
         }
     });
     // SAFETY: allocated by ConvertStringSidToSidW.
@@ -1071,12 +1121,27 @@ mod tests {
             // SAFETY: as in grant_read.
             unsafe {
                 assert_eq!(GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor), 0);
-                let found = allows(dacl, profile().unwrap().sid, true);
+                let found = allows(dacl, profile().unwrap().sid, true, READ);
+                LocalFree(descriptor);
+                found
+            }
+        };
+        let traversable = || {
+            let name = wide(dir.as_os_str());
+            let (mut dacl, mut descriptor) = (null_mut(), null_mut());
+            // SAFETY: as in grant_read.
+            unsafe {
+                assert_eq!(GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor), 0);
+                let sid = profile().unwrap().sid;
+                let found = allows(dacl, sid, false, TRAVERSE) && !allows(dacl, sid, false, READ);
                 LocalFree(descriptor);
                 found
             }
         };
         assert!(!seen(), "a new folder in TEMP is not readable by the sandbox");
+        assert!(!traversable(), "a new folder in TEMP is already traversable by the sandbox");
+        grant_traverse(&dir).unwrap();
+        assert!(traversable(), "traversal must not grant directory reads");
         grant_read(&dir).unwrap();
         assert!(seen());
         let _ = std::fs::remove_dir_all(&dir);

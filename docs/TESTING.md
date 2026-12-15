@@ -20,7 +20,7 @@ $env:FANGSCAN_FUZZ_ITERS = 400; $env:FANGSCAN_FUZZ_SEED = 12345
 cargo test --bin fangscan fuzz
 ```
 
-cargo-fuzz was not set up: it needs a nightly toolchain and a library crate, and the parsers live in the scanner binary. Moving the parsers into a library crate would allow it. Until then, **the parsers should not be called fuzzed**.
+Coverage-guided targets in `fuzz/` compile the same parser source files as a separate library crate. CI runs `decompress`, `archive` and `script` for two minutes each on Windows with nightly Rust and MinGW. These runs cover archive/decompression and script decoding; PE, PDF and Office parsing do not yet have coverage-guided targets. The fuzz runs are useful smoke coverage, not evidence that the parsers are free of bugs.
 
 ## Results on the development PC
 
