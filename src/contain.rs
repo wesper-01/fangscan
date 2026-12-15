@@ -9,8 +9,9 @@
 //! - its job caps committed memory and CPU time, blocks the clipboard, desktop and other windows, and dies with
 //!   fangscan: the job is killed when its last handle closes.
 //!
-//! The process starts suspended and is only resumed once it is in its job and its token is confirmed to be an
-//! AppContainer token. If any step fails, it is killed before running any code of its own, and the caller gets an error.
+//! Windows puts the process in its job as it creates it, so it ends with fangscan even if fangscan is killed at that
+//! moment. It starts suspended and is only resumed once it is confirmed to be in its job, with an AppContainer token.
+//! If any step fails, it is killed before running any code of its own, and the caller gets an error.
 
 use std::ffi::{OsStr, c_void};
 use std::fs::File;
@@ -41,6 +42,7 @@ const STARTF_USESTDHANDLES: u32 = 0x100;
 const HANDLE_FLAG_INHERIT: u32 = 1;
 const ATTRIBUTE_HANDLE_LIST: usize = 0x2_0002;
 const ATTRIBUTE_SECURITY_CAPABILITIES: usize = 0x2_0009;
+const ATTRIBUTE_JOB_LIST: usize = 0x2_000D;
 const ATTRIBUTE_CHILD_PROCESS_POLICY: usize = 0x2_000E;
 const CHILD_PROCESS_RESTRICTED: u32 = 1;
 const TOKEN_QUERY: u32 = 0x8;
@@ -375,14 +377,15 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     let mut inherit = [child_in.0, child_out.0];
     let mut capabilities = SecurityCapabilities { sid: container.map_or(null_mut(), |p| p.sid), capabilities: null_mut(), count: 0, reserved: 0 };
     let mut policy = CHILD_PROCESS_RESTRICTED;
+    let mut jobs = [job.0];
     let mut size = 0;
-    // SAFETY: the first call only asks for the size of a list of three attributes.
-    unsafe { InitializeProcThreadAttributeList(null_mut(), 3, 0, &mut size) };
+    // SAFETY: the first call only asks for the size of a list of four attributes.
+    unsafe { InitializeProcThreadAttributeList(null_mut(), 4, 0, &mut size) };
     let mut list = vec![0u64; size.div_ceil(8)];
     // SAFETY: `list` is at least `size` bytes, 8-aligned; every value outlives the CreateProcessW call below, and the
     // list is deleted after it.
     unsafe {
-        if InitializeProcThreadAttributeList(list.as_mut_ptr().cast(), 3, 0, &mut size) == 0 {
+        if InitializeProcThreadAttributeList(list.as_mut_ptr().cast(), 4, 0, &mut size) == 0 {
             return Err(failed("InitializeProcThreadAttributeList"));
         }
     }
@@ -390,6 +393,7 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     // SAFETY: see above; each value has the size and type its attribute documents.
     let set = unsafe {
         UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_HANDLE_LIST, inherit.as_mut_ptr().cast(), size_of_val(&inherit), null_mut(), null()) != 0
+            && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_JOB_LIST, jobs.as_mut_ptr().cast(), size_of_val(&jobs), null_mut(), null()) != 0
             && (container.is_none()
                 || UpdateProcThreadAttribute(
                     attributes.0,
@@ -439,20 +443,20 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
         process,
         job,
     };
-    // SAFETY: both handles are open.
-    let joined = unsafe { AssignProcessToJobObject(contained.job.0, contained.process.0) } != 0;
-    let error = io::Error::last_os_error();
+    let mut joined = 0;
+    // SAFETY: both handles are open and `joined` outlives the call.
+    let joined = unsafe { IsProcessInJob(contained.process.0, contained.job.0, &mut joined) } != 0 && joined != 0;
     let walled = joined && if container.is_some() { is_app_container(&contained.process) } else { is_write_restricted(&contained.process) };
     // SAFETY: the thread handle is open; resumed only once both walls are confirmed.
     if !walled || unsafe { ResumeThread(thread.0) } == u32::MAX {
         // SAFETY: a suspended process that never ran; the job may not hold it, so it is ended by its own handle.
         unsafe { TerminateProcess(contained.process.0, 1) };
         let why = if !joined {
-            format!("it could not join its job: {error}")
+            "it is not in its job"
         } else if container.is_some() {
-            "its AppContainer was not confirmed".into()
+            "its AppContainer was not confirmed"
         } else {
-            "its restricted token was not confirmed".into()
+            "its restricted token was not confirmed"
         };
         return Err(io::Error::other(format!("could not contain the process: {why}")));
     }
@@ -800,7 +804,7 @@ unsafe extern "system" {
     fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> *mut c_void;
     fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const c_void, size: u32) -> i32;
     fn QueryInformationJobObject(job: *mut c_void, class: i32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
-    fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+    fn IsProcessInJob(process: *mut c_void, job: *mut c_void, result: *mut i32) -> i32;
     fn TerminateJobObject(job: *mut c_void, code: u32) -> i32;
     fn CreatePipe(read: *mut *mut c_void, write: *mut *mut c_void, attributes: *const c_void, size: u32) -> i32;
     fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
@@ -1087,6 +1091,49 @@ mod tests {
         let start = Instant::now();
         let out = probe(true, &["spin"], MEMORY_LIMIT, Duration::from_secs(3));
         assert!(out.contains("probe started") && start.elapsed() < Duration::from_secs(30), "{out}");
+    }
+
+    /// Stop ends the scanner at any moment, also while it is starting a process. That process must end with it, even if
+    /// it never ran. This test starts itself again as that scanner, and kills it while it starts one after the other.
+    #[test]
+    fn nothing_outlives_a_scanner_killed_while_it_starts_processes() {
+        const ROLE: &str = "FANGSCAN_TEST_STARTS_PROCESSES";
+        if std::env::var_os(ROLE).is_some() {
+            let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+            let args = [OsStr::new("/c"), OsStr::new("exit")];
+            let end = Instant::now() + Duration::from_secs(20); // in case nobody kills it
+            std::thread::scope(|s| {
+                for n in 0..8 {
+                    let (cmd, args) = (&cmd, &args);
+                    s.spawn(move || {
+                        while Instant::now() < end {
+                            let start = if n % 2 == 0 { spawn } else { spawn_worker };
+                            drop(start(cmd, args, 256 << 20, Duration::from_secs(20)).unwrap());
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        let mut killed = Vec::new();
+        for round in 0..10 {
+            let name = "contain::tests::nothing_outlives_a_scanner_killed_while_it_starts_processes";
+            let mut scanner =
+                Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(ROLE, "1").stdout(std::process::Stdio::null()).spawn().unwrap();
+            std::thread::sleep(Duration::from_millis(700 + 13 * round));
+            assert!(scanner.try_wait().unwrap().is_none(), "the test proves nothing: the scanner ended by itself");
+            scanner.kill().unwrap();
+            scanner.wait().unwrap();
+            killed.push(scanner.id().to_string());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        // Lists what is left, and ends it, so that a failure leaves nothing behind either.
+        let script = format!(
+            "Get-CimInstance Win32_Process | Where-Object {{ $_.ParentProcessId -in {} }} | ForEach-Object {{ \"$($_.ProcessId) $($_.CommandLine)\"; Stop-Process -Id $_.ProcessId -Force }}; 'listed'",
+            killed.join(",")
+        );
+        let out = Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "listed", "left behind");
     }
 
     #[test]
