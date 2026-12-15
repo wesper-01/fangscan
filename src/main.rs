@@ -25,11 +25,10 @@ mod unrar;
 use json::json_str;
 use std::collections::BTreeSet;
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
@@ -1517,7 +1516,11 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
         // Reading cookies and reaching the network is enough to check whether the one goes out through the other.
         let reads_secrets = SECRETS.iter().any(|p| text.contains(p));
         let talks = ["fetch(", "sendbeacon", "new image", "xmlhttprequest", "websocket", "('http", "(\"http", "axios"].iter().any(|p| text.contains(p));
-        if js && (odd || reads_secrets && talks || WINDOWS_API.iter().any(|p| text.contains(p))) {
+        let wants_run = odd || reads_secrets && talks || WINDOWS_API.iter().any(|p| text.contains(p));
+        if wants_run && !sandbox && JS_EXTS.contains(&ext) {
+            f.unchecked.push("JavaScript sandbox not available (no Java found): this script was only checked statically".into());
+        }
+        if js && wants_run {
             if !allowed() {
                 add(&mut f, 5, BLOCKED.into(), "");
             }
@@ -1551,6 +1554,11 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                         f.unchecked.push(format!("JavaScript sandbox unavailable: {why}"));
                     }
                     for run in [&pc, &vm] {
+                        if run.crashed {
+                            f.unchecked.push(
+                                "the JavaScript sandbox stopped before the script finished (a limit or a crash), so its behaviour was only partly seen".into(),
+                            );
+                        }
                         if run.timed_out {
                             f.unchecked.push("the JavaScript sandbox timed out (20 s), so its behaviour was only partly seen".into());
                         }
@@ -1647,6 +1655,8 @@ struct Run {
     /// JsBox refused to run the sample: why.
     unavailable: Option<String>,
     timed_out: bool,
+    /// The JVM ended with an error: a memory or CPU limit, a crash, or it never started.
+    crashed: bool,
     /// The script asked for Rhino's Java globals, which the sandbox hides.
     probed_java: bool,
     /// Java's SecurityManager stopped something, so the script got past Rhino's lockdown.
@@ -1665,6 +1675,7 @@ impl Run {
                 run.unavailable = Some(why.to_string());
             }
             run.timed_out |= line == TIMED_OUT;
+            run.crashed |= line.starts_with(CRASHED);
             run.probed_java |= line.starts_with("blocked: Java access");
             run.refused |= line.starts_with("blocked: security-manager");
             let real = ["call ", "new ", "set "].iter().any(|p| low.starts_with(p));
@@ -1756,10 +1767,21 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(text: &str) -> Option<Scratch> {
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let path = env::temp_dir().join(format!("fangscan-js-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed)));
+        let path = env::temp_dir().join(Scratch::name());
         fs::write(&path, text).ok()?;
         Some(Scratch(path))
+    }
+
+    /// A copy of `path` in the sandbox's own folder, the one place its AppContainer can read a sample from.
+    fn for_sandbox(path: &Path) -> std::io::Result<Scratch> {
+        let to = contain::folder()?.join(Scratch::name());
+        fs::copy(path, &to)?;
+        Ok(Scratch(to))
+    }
+
+    fn name() -> String {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        format!("fangscan-js-{}-{}", std::process::id(), COUNT.fetch_add(1, Relaxed))
     }
 }
 
@@ -1840,7 +1862,9 @@ struct Sandbox {
 fn dev_sandbox() -> Option<(PathBuf, Vec<PathBuf>)> {
     let out = PathBuf::from(env!("OUT_DIR"));
     let parts = vec![out.clone(), Path::new(env!("CARGO_MANIFEST_DIR")).join("jsbox").join("rhino.jar")];
-    out.join("JsBox.class").exists().then(|| (PathBuf::from("java"), parts))
+    // A full path: the sandbox process is started with no search path of its own.
+    let java = env::split_paths(&env::var_os("PATH")?).map(|dir| dir.join("java.exe")).find(|java| java.is_file())?;
+    out.join("JsBox.class").exists().then_some((java, parts))
 }
 
 #[cfg(not(debug_assertions))]
@@ -1862,6 +1886,11 @@ fn sandbox() -> Option<&'static Sandbox> {
                 _ => dev_sandbox()?,
             };
             let converter = parts[1].with_file_name("typescript.js");
+            // The sandbox's AppContainer reads nothing it is not given. Java under Program Files is readable by every
+            // app container already, and can't be changed without admin rights; a failed grant shows as a failed run.
+            for part in parts.iter().chain([&converter]).map(PathBuf::as_path).chain(java.parent().and_then(Path::parent)) {
+                let _ = contain::grant_read(part);
+            }
             Some(Sandbox { java, classpath: env::join_paths(parts).ok()?, converter })
         })
         .as_ref()
@@ -1887,26 +1916,20 @@ fn slot() -> impl Drop {
 fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, String> {
     let sandbox = sandbox().ok_or("JS sandbox not found")?;
     let _slot = slot();
-    let mut command = Command::new(&sandbox.java);
-    command
-        // -XX:-UsePerfData: no hsperfdata file in %TEMP%. java.security.manager=allow: Java 18-23 accept one too.
-        .args(["-Xmx256m", "-Xss4m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-Djava.security.manager=allow", "-cp"])
-        .arg(&sandbox.classpath)
-        .arg("JsBox")
-        .arg(path)
-        .arg(profile)
-        .arg(file_name)
-        .arg(&sandbox.converter)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut contained = contain::spawn(&mut command, contain::MEMORY_LIMIT).map_err(|e| format!("can't start java: {e}"))?;
-    let child = &mut contained.child;
+    // The sandbox reads samples only from its own folder: a copy goes there for this run, and is removed after it.
+    let sample = Scratch::for_sandbox(path).map_err(|e| format!("can't hand the file to the sandbox: {e}"))?;
+    // -XX:-UsePerfData, ErrorFile=NUL: no hsperfdata or crash files. java.security.manager=allow: Java 18-23 accept one too.
+    let options =
+        ["-Xmx256m", "-Xss4m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-XX:ErrorFile=NUL", "-Djava.security.manager=allow", "-cp"];
+    let mut args: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
+    args.extend([sandbox.classpath.as_os_str(), OsStr::new("JsBox"), sample.0.as_os_str(), OsStr::new(profile), OsStr::new(file_name)]);
+    args.push(sandbox.converter.as_os_str());
+    let mut contained = contain::spawn(&sandbox.java, &args, contain::MEMORY_LIMIT, contain::CPU_LIMIT).map_err(|e| format!("can't start java: {e}"))?;
     // The rule patterns: lines matching one are never dropped or cut from the trace, however much noise surrounds them.
     let kept = rules().iter().map(|r| r.0).chain(NETWORK.iter().copied()).chain(TOUCHES.iter().map(|t| t.0));
     let patterns: String = kept.map(|p| format!("{p}\n")).collect();
-    let _ = child.stdin.take().ok_or("no pipe to java")?.write_all(patterns.as_bytes());
-    let mut stdout = child.stdout.take().ok_or("no pipe from java")?;
+    let _ = contained.stdin.take().ok_or("no pipe to java")?.write_all(patterns.as_bytes());
+    let mut stdout = contained.stdout.take().ok_or("no pipe from java")?;
     // Read on another thread so a chatty script can't fill the pipe and stall until the timeout.
     let reader = thread::spawn(move || {
         let mut out = Vec::new();
@@ -1915,12 +1938,12 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
     });
     let deadline = Instant::now() + SANDBOX_TIMEOUT;
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break Some(status);
+        if let Some(code) = contained.try_wait().map_err(|e| e.to_string())? {
+            break Some(code);
         }
         if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            contained.kill();
+            let _ = contained.wait();
             break None;
         }
         thread::sleep(Duration::from_millis(20));
@@ -1929,21 +1952,24 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
         SANDBOX_PEAK.fetch_max(peak as u64, Relaxed);
     }
     SANDBOX_RUNS.fetch_add(1, Relaxed);
+    drop(contained);
     let mut trace = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
     if profile == "convert" {
         // Half a conversion, or one cut off by a limit, is no use: the caller keeps the original.
-        return if status.is_some_and(|s| s.success()) { Ok(trace) } else { Err("could not rewrite modern JavaScript in time".into()) };
+        return if status == Some(0) { Ok(trace) } else { Err("could not rewrite modern JavaScript in time".into()) };
     }
     match status {
         None => trace.push_str(&format!("{TIMED_OUT}\n")),
-        Some(s) if !s.success() => trace.push_str(&format!("killed: sandbox crashed ({s})\n")),
-        Some(_) => {}
+        Some(0) => {}
+        Some(code) => trace.push_str(&format!("{CRASHED} (exit code {code:#x})\n")),
     }
     Ok(trace)
 }
 
 /// The trace line for a run that the 20-second limit ended.
 const TIMED_OUT: &str = "killed: sandbox timed out";
+/// The trace line for a run that ended with an error: a limit, a crash, or a JVM that would not start.
+const CRASHED: &str = "killed: sandbox stopped early";
 /// How many sandbox processes ran, and the most memory one of them committed, for the summary line.
 static SANDBOX_RUNS: AtomicUsize = AtomicUsize::new(0);
 static SANDBOX_PEAK: AtomicU64 = AtomicU64::new(0);
