@@ -1,7 +1,8 @@
 //! Detection harness: runs the real fangscan binary over harness/ and checks every sample against the
 //! verdict its folder promises, then prints a scorecard. Fails if any sample gets the wrong verdict.
 //!
-//! cargo test --release --test harness
+//! cargo test --test harness   (not --release: release builds use only the packaged Java sandbox, so JavaScript
+//! would get static checks only)
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -19,15 +20,16 @@ const ESCAPED: &str = r"C:\Users\Public\fangscan-escaped.txt";
 
 fn main() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness");
-    // The fake malware is not in the repository, so a fresh copy has nothing to score.
-    if !corpus.join("malware").exists() {
-        println!("\nSKIPPED: the detection samples are not in this copy, so detection was NOT tested.");
-        return;
-    }
+    // The fake malware is not in the repository (it stays on the machine that made it), so a fresh copy scores only
+    // the clean samples, for false alarms. tests/synthetic.rs makes its own malicious samples and runs everywhere.
+    let private = corpus.join("malware").exists();
     let work = env::temp_dir().join(format!("fangscan-harness-{}", std::process::id()));
     let mut expected: BTreeMap<String, &str> = BTreeMap::new();
     for &label in LABELS {
         fs::create_dir_all(work.join(label)).unwrap();
+        if !corpus.join(label).exists() {
+            continue;
+        }
         for entry in fs::read_dir(corpus.join(label)).unwrap() {
             let src = entry.unwrap().path();
             // Stored as <name>.sample so nothing in the repo runs on a double-click; {RLO} stands for U+202E.
@@ -55,8 +57,10 @@ fn main() {
     unsafe { env::set_var("LOCALAPPDATA", work.join("appdata")) };
     // fangscan's own report is full of malware evidence and must still not be flagged by a later scan.
     let report = work.join("clean").join("fangscan-report.html");
-    fangscan(&[OsStr::new("--html"), report.as_os_str(), work.join("malware").as_os_str()]);
-    expected.insert(report.display().to_string(), "clean");
+    if private {
+        fangscan(&[OsStr::new("--html"), report.as_os_str(), work.join("malware").as_os_str()]);
+        expected.insert(report.display().to_string(), "clean");
+    }
 
     fs::remove_file(ESCAPED).ok();
     let start = Instant::now();
@@ -99,9 +103,16 @@ fn main() {
             }
         }
     }
-    println!("\nCaught {caught} of {malicious} malicious samples, {false_alarms} false alarms, {failures} wrong verdicts.");
+    if private {
+        println!("\nCaught {caught} of {malicious} malicious samples, {false_alarms} false alarms, {failures} wrong verdicts.");
+    } else {
+        println!("\n{false_alarms} false alarms on {} clean samples, {failures} wrong verdicts.", expected.len());
+        println!("NOT TESTED HERE: the malicious samples are not in this copy. Detection is tested by tests/synthetic.rs.");
+    }
     let escaped = Path::new(ESCAPED).exists();
-    println!("Sandbox held against {held} of {attacks} attacks, {}.", if escaped { "BUT ONE ESCAPED" } else { "nothing escaped" });
+    if attacks > 0 || escaped {
+        println!("Sandbox held against {held} of {attacks} attacks, {}.", if escaped { "BUT ONE ESCAPED" } else { "nothing escaped" });
+    }
     failures += usize::from(escaped);
     fs::remove_dir_all(&work).ok();
     std::process::exit(if failures == 0 { 0 } else { 1 });
