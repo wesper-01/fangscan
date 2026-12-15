@@ -401,7 +401,15 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     let temp = container.map_or(OsStr::new(""), |p| p.folder.as_os_str());
     let mut environment = Vec::new();
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    for (key, value) in [("LOCALAPPDATA", temp), ("SystemRoot", root.as_os_str()), ("TEMP", temp), ("TMP", temp)] {
+    let system = Path::new(&root).join("System32");
+    // Java's launcher and its DLL dependencies need a search path. Keep it to the executable's own directory and
+    // Windows system binaries; never inherit the caller's PATH into the sandbox.
+    let path = match program.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        Some(parent) => std::env::join_paths([parent, system.as_path()]),
+        None => std::env::join_paths([system.as_path()]),
+    }
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    for (key, value) in [("LOCALAPPDATA", temp), ("PATH", path.as_os_str()), ("SystemRoot", root.as_os_str()), ("TEMP", temp), ("TMP", temp)] {
         environment.extend(OsStr::new(key).encode_wide());
         environment.push(b'=' as u16);
         environment.extend(value.encode_wide());
@@ -1080,7 +1088,7 @@ mod tests {
         let line = out.lines().find(|l| l.starts_with("env ")).unwrap_or_else(|| panic!("{out}"));
         let mut keys: Vec<&str> = line[4..].trim_matches(['[', ']']).split(", ").collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["LOCALAPPDATA", "SystemRoot", "TEMP", "TMP"], "{out}");
+        assert_eq!(keys, ["LOCALAPPDATA", "PATH", "SystemRoot", "TEMP", "TMP"], "{out}");
     }
 
     #[test]

@@ -82,6 +82,20 @@ jobs:
           cargo +"$FUZZ_TOOLCHAIN" install cargo-fuzz --version 0.13.1 --locked
           rustc +"$FUZZ_TOOLCHAIN" --version
 
+      - name: Add MSVC AddressSanitizer runtime to PATH
+        shell: pwsh
+        run: |
+          $vsRoot = Join-Path $env:ProgramFiles 'Microsoft Visual Studio'
+          $toolsets = Get-ChildItem -Path $vsRoot -Directory | ForEach-Object {
+            Get-ChildItem -Path (Join-Path $_.FullName 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue
+          }
+          $toolset = $toolsets | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if ($null -eq $toolset) { throw 'MSVC toolset was not found' }
+          $asan = Join-Path $toolset.FullName 'bin\Hostx64\x64'
+          $runtime = Join-Path $asan 'clang_rt.asan_dynamic-x86_64.dll'
+          if (-not (Test-Path -LiteralPath $runtime)) { throw "MSVC ASan runtime was not found at $runtime" }
+          Add-Content -Path $env:GITHUB_PATH -Value $asan
+
       - name: Seeds from the clean samples
         shell: bash
         run: |
