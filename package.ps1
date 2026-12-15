@@ -33,7 +33,7 @@ Invoke-Step "jar" { jar --create --file "$app\app\jsbox.jar" -C "$dist\stage" . 
 Invoke-Step "jlink" {
     jlink --add-modules java.base,jdk.dynalink,jdk.unsupported --strip-debug --no-man-pages --no-header-files --compress=2 --output "$app\runtime"
 }
-Copy-Item "$root\jsbox\rhino.jar", "$root\jsbox\typescript.js" "$app\app\"
+Copy-Item "$root\jsbox\rhino.jar", "$root\jsbox\typescript.js", "$root\jsbox\typescript-LICENSE.txt", "$root\jsbox\typescript-ThirdPartyNoticeText.txt" "$app\app\"
 Copy-Item "$target\release\fangscan.exe" "$app\scanner\"
 if ($WithShield) { Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" } # used only once the user turns it on
 Copy-Item "$target\release\fangscan-app.exe" "$app\Fangscan.exe"

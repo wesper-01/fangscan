@@ -19,4 +19,5 @@ The Rust standard library (compiled into scanner\fangscan.exe, Fangscan.exe and,
 
 TypeScript 4.9.5 (app\typescript.js)
   License: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+  Its licence text is app\typescript-LICENSE.txt, its own third-party notices are app\typescript-ThirdPartyNoticeText.txt.
   Copyright (c) Microsoft Corporation. Source code: https://github.com/microsoft/TypeScript

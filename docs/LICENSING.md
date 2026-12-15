@@ -15,7 +15,7 @@
 | Component | Where | Licence | Obligations to check |
 |---|---|---|---|
 | Mozilla Rhino 1.9.3 | `jsbox/rhino.jar`, shipped | MPL-2.0 | Unmodified. The jar holds no licence file; `THIRD-PARTY-NOTICES.txt` names MPL-2.0 and links the source repository. MPL-2.0 section 3.2 asks that recipients be told how to get the source: linking the exact 1.9.3 release, not just the repository, would be clearer. |
-| TypeScript 4.9.5 | `jsbox/typescript.js`, shipped | Apache-2.0 | The file starts with Microsoft's copyright and Apache-2.0 header, and the notice links the licence. Apache-2.0 section 4(a) asks for a copy of the licence itself, and TypeScript's package also carries `ThirdPartyNoticeText.txt`. Neither file is shipped yet: **to fix before a release**, by copying both, unchanged, from the TypeScript 4.9.5 package (not done here: it needs a download the owner approves). |
+| TypeScript 4.9.5 | `jsbox/typescript.js`, shipped | Apache-2.0 | The file starts with Microsoft's copyright and Apache-2.0 header, and the notice links the licence. Apache-2.0 section 4(a) asks for a copy of the licence itself: it ships as `app\typescript-LICENSE.txt`, with TypeScript's own notices as `app\typescript-ThirdPartyNoticeText.txt`. Both are unchanged from the TypeScript 4.9.5 npm package, whose `typescript.js` is identical to ours. |
 | Eclipse Temurin JDK 17 runtime | built by `jlink` into the package | GPLv2 with Classpath Exception | Module licence texts ship in `runtime/legal`. GPLv2 section 3 needs the corresponding source to be offered for the binaries shipped; the notice links Adoptium's repository. Confirm that link meets section 3 for the exact build shipped. |
 | MITRE ATT&CK names and IDs | `src/main.rs` | MITRE terms of use | Attribution is in `THIRD-PARTY-NOTICES.txt`. |
 | Rust standard library | compiled into every binary | MIT or Apache-2.0 | Now named in `THIRD-PARTY-NOTICES.txt` with a link to both texts. MIT asks for its notice in copies: shipping the text itself would be safer than a link. |
@@ -34,7 +34,7 @@ The scanner, the app and the shield use no Rust crates. The fuzz targets (`fuzz/
 
 - [ ] Owner picks a licence and adds `LICENSE`.
 - [ ] `site/terms.html` brought in line with it.
-- [ ] TypeScript licence and notice files shipped in the package.
+- [x] TypeScript licence and notice files shipped in the package.
 - [ ] Rust standard library licence text shipped, not only linked.
 - [ ] MinGW-w64 / GCC runtime pieces in the binaries listed and their notices checked.
 - [ ] Rhino notice points at the exact 1.9.3 source.
