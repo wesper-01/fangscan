@@ -297,13 +297,11 @@ const LONGEST_KEY: usize = 32;
 pub fn hidden_programs(data: &[u8]) -> Vec<Vec<u8>> {
     let mut found = Vec::new();
     for stub in STUBS {
+        let places = data.len().saturating_sub(stub.len());
         for size in 1..=LONGEST_KEY.min(stub.len() - 4) {
             let first = stub[0] ^ stub[size];
             let second = stub[1] ^ stub[size + 1];
-            for at in 0..data.len().saturating_sub(stub.len()) {
-                if data[at] ^ data[at + size] != first || data[at + 1] ^ data[at + size + 1] != second {
-                    continue;
-                }
+            for at in places_where(data, size, first, second, places) {
                 let key = |i: usize| data[at + i % size] ^ stub[i % size];
                 if !(0..stub.len()).all(|i| data[at + i] ^ key(i) == stub[i]) || (0..size).all(|i| key(i) == 0) {
                     continue;
@@ -324,6 +322,26 @@ pub fn hidden_programs(data: &[u8]) -> Vec<Vec<u8>> {
         }
     }
     found
+}
+
+/// The places below `places` where data[at] ^ data[at + size] is `first` and the next pair gives `second`.
+/// Testing place by place was most of a large program's scan time. Eight places are tested at once for `first`
+/// (the zero-byte test on a u64: it can fire where no byte matches, never miss one that does), and only those are
+/// checked one by one.
+fn places_where(data: &[u8], size: usize, first: u8, second: u8, places: usize) -> impl Iterator<Item = usize> + '_ {
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let word = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap());
+    let fits = move |at: usize| data[at] ^ data[at + size] == first && data[at + 1] ^ data[at + size + 1] == second;
+    (0..places).step_by(8).flat_map(move |block| {
+        let end = places.min(block + 8);
+        // A whole word must fit in the data at both places; near the end every place is checked.
+        let maybe = end - block < 8 || block + size + 8 > data.len() || {
+            let x = word(block) ^ word(block + size) ^ LOW * u64::from(first);
+            x.wrapping_sub(LOW) & !x & HIGH != 0
+        };
+        (block..if maybe { end } else { block }).filter(move |&at| fits(at))
+    })
 }
 
 /// Where each word of 8 letters or more stands in `data` under a one-byte key (XOR), and that key.
@@ -439,6 +457,72 @@ mod tests {
         }
         assert!(hidden_programs(&program).is_empty(), "a program in the open is not hidden");
         assert!(hidden_programs(&[0; 5000]).is_empty());
+    }
+
+    /// The search as it was before it was made faster, place by place: the fast one must find exactly the same.
+    fn hidden_programs_slowly(data: &[u8]) -> Vec<Vec<u8>> {
+        let mut found = Vec::new();
+        for stub in STUBS {
+            for size in 1..=LONGEST_KEY.min(stub.len() - 4) {
+                for at in 0..data.len().saturating_sub(stub.len()) {
+                    if data[at] ^ data[at + size] != stub[0] ^ stub[size] || data[at + 1] ^ data[at + size + 1] != stub[1] ^ stub[size + 1] {
+                        continue;
+                    }
+                    let key = |i: usize| data[at + i % size] ^ stub[i % size];
+                    if !(0..stub.len()).all(|i| data[at + i] ^ key(i) == stub[i]) || (0..size).all(|i| key(i) == 0) {
+                        continue;
+                    }
+                    let open = |i: usize| data[i] ^ key((i + size * data.len().div_ceil(size) - at) % size);
+                    let Some(start) = (at.saturating_sub(512)..at).rev().find(|&i| open(i) == b'M' && open(i + 1) == b'Z') else { continue };
+                    let program: Vec<u8> = (start..data.len()).map(open).collect();
+                    if crate::unhide::is_program(&program) && !found.contains(&program) {
+                        found.push(program);
+                    }
+                    if found.len() >= 3 {
+                        return found;
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_fast_search_finds_what_the_slow_one_did() {
+        let mut program = vec![0u8; 0x80];
+        program[..2].copy_from_slice(b"MZ");
+        program[0x3c] = 0x80;
+        program.splice(0x4e..0x4e, STUBS[1].iter().copied());
+        program.truncate(0x80);
+        program.extend(b"PE\0\0 and the rest");
+        let mut seed = 0x1234_5678_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut hits = 0;
+        for round in 0..300 {
+            // Noise, with up to four hidden programs under keys of any size, some overlapping the end.
+            let mut data: Vec<u8> = (0..next() % 3000).map(|_| next() as u8).collect();
+            for _ in 0..next() % 5 {
+                let size = 1 + (next() % 33) as usize;
+                let key: Vec<u8> = (0..size).map(|_| next() as u8).collect();
+                let at = next() as usize % (data.len() + 1);
+                let cut = program.len() - (next() % 3 == 0) as usize * (next() as usize % program.len());
+                let hidden: Vec<u8> = program[..cut].iter().enumerate().map(|(i, b)| b ^ key[i % size]).collect();
+                data.splice(at..at, hidden);
+            }
+            let fast = hidden_programs(&data);
+            assert_eq!(fast, hidden_programs_slowly(&data), "round {round}");
+            hits += usize::from(!fast.is_empty());
+        }
+        assert!(hits > 100, "the test must hide programs that are found: only {hits} rounds found one");
+        for short in 0..60 {
+            let data: Vec<u8> = (0..short).map(|i| program[i % program.len()] ^ 0x5a).collect();
+            assert_eq!(hidden_programs(&data), hidden_programs_slowly(&data), "{short} bytes");
+        }
     }
 
     #[test]
