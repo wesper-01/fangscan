@@ -681,6 +681,7 @@ impl App {
             shield::Shield::Off => "off",
             shield::Shield::On => "on",
             shield::Shield::Old => "old",
+            shield::Shield::Absent => "absent",
         };
         let running = s.running.as_ref().map_or("null".into(), |p| {
             let current = if p.current.is_empty() { "\"\"" } else { &p.current };

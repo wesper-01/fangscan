@@ -1,4 +1,6 @@
 # Builds dist\Fangscan (the app, the scanner and a small Java for the sandbox), the installer and ZIP made of it, and dist\site.
+# -WithShield also packs the experimental PowerShell shield (see docs/THREAT-MODEL.md); without it the app offers no shield.
+param([switch] $WithShield)
 # Needs: Rust (cargo) and JDK 17 (javac, jar, jlink) on PATH. The bundled Java is built from that JDK, and the
 # sandbox's second wall (the security manager) needs it: later JDKs refuse it and Java 24 removed it.
 $ErrorActionPreference = 'Stop'
@@ -33,7 +35,7 @@ Invoke-Step "jlink" {
 }
 Copy-Item "$root\jsbox\rhino.jar", "$root\jsbox\typescript.js" "$app\app\"
 Copy-Item "$target\release\fangscan.exe" "$app\scanner\"
-Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" # only used when the user turns the shield on
+if ($WithShield) { Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" } # used only once the user turns it on
 Copy-Item "$target\release\fangscan-app.exe" "$app\Fangscan.exe"
 Copy-Item "$root\README.md", "$root\THIRD-PARTY-NOTICES.txt" $app
 Remove-Item -Recurse -Force "$dist\stage"

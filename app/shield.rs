@@ -21,6 +21,8 @@ pub enum Shield {
     On,
     /// An older version is at work, or its files are gone.
     Old,
+    /// Off, and this copy of fangscan was packed without it (it is experimental, see docs/THREAT-MODEL.md).
+    Absent,
 }
 
 /// What is needed: the scanner, and the add-on next to it.
@@ -45,7 +47,7 @@ fn all_versions() -> Option<PathBuf> {
 
 pub fn state(scanner: &Path) -> Shield {
     if value(LISTED).is_none() {
-        return Shield::Off;
+        return if scanner.with_file_name("shield.dll").is_file() { Shield::Off } else { Shield::Absent };
     }
     let ours = files(scanner).ok().and_then(|f| home(&f)).map(|h| h.join("shield.dll"));
     let used = value(PLACE).map(PathBuf::from).filter(|p| p.is_file());

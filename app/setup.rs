@@ -143,7 +143,7 @@ pub fn remove(quiet: bool) -> Result<bool, String> {
         return Ok(false);
     }
     let scanner = home.join(r"scanner\fangscan.exe");
-    if shield::state(&scanner) != Shield::Off {
+    if !matches!(shield::state(&scanner), Shield::Off | Shield::Absent) {
         // Comes first: without the app, there would be no way left to turn it off.
         if quiet {
             return Err("the PowerShell shield is on. Turn it off in Settings first".into());

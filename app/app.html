@@ -517,7 +517,7 @@ function settings() {
     s.append(el("i"));
     list.append(box("setting", box("", el("b", "", title), el("p", "mute", text)), s));
   }
-  list.append(shieldSwitch());
+  if (state.shield !== "absent") list.append(shieldSwitch());
   p.append(Object.assign(el("p", "mute", "fangscan never goes online. Your files, reports and settings stay on this PC."), { style: "margin-top: 24px; font-size: 15px" }));
   if (state.stopped.length) p.append(Object.assign(el("h2", "", "Stopped PowerShell code"), { style: "margin-top: 56px" }), Object.assign(el("p", "mute", "fangscan keeps the reasons, never the code. Only let something run if you know where it came from."), { style: "margin-top: 8px" }), stoppedCode());
   return p;
