@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-label="The way of a file through fangscan, from the download to one of four answers">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="600" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="250" height="88" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="50" y="67" fill="#eef4f1" font-size="21" class="h">A new file</text>
+<text x="50" y="95" fill="#bcc8c2" font-size="16">in Downloads or Desktop</text>
+<path d="M280 74H342" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M341 68v12l9-6z" fill="#64756d"/>
+<rect x="350" y="30" width="580" height="88" rx="4" fill="#121715" stroke="#27302c"/>
+<path transform="translate(374 52) scale(2.272727272727273) translate(-2 -4)" d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="#14e07e"/>
+<text x="448" y="67" fill="#eef4f1" font-size="21" class="h">What is it really?</text>
+<text x="448" y="95" fill="#bcc8c2" font-size="16">fangscan reads the contents, because a name can lie.</text>
+<path d="M640 118V148M170 148H790" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M170 147V170" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M164 169h12l-6 9z" fill="#64756d"/>
+<path d="M480 147V170" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M474 169h12l-6 9z" fill="#64756d"/>
+<path d="M790 147V170" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M784 169h12l-6 9z" fill="#64756d"/>
+<rect x="30" y="178" width="280" height="142" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="50" y="214" fill="#eef4f1" font-size="21" class="h">Archive, Office, PDF</text>
+<text x="50" y="243" fill="#bcc8c2" font-size="16">Opened by a helper process</text>
+<text x="50" y="266" fill="#bcc8c2" font-size="16">with very few rights. Files in an</text>
+<text x="50" y="289" fill="#bcc8c2" font-size="16">archive are each checked too.</text>
+<rect x="340" y="178" width="280" height="142" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="360" y="214" fill="#eef4f1" font-size="21" class="h">Program or other script</text>
+<text x="360" y="243" fill="#bcc8c2" font-size="16">Searched and decoded,</text>
+<text x="360" y="266" fill="#bcc8c2" font-size="16">layer by layer. Never run.</text>
+<rect x="650" y="178" width="280" height="142" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="670" y="214" fill="#eef4f1" font-size="21" class="h">JavaScript</text>
+<text x="670" y="243" fill="#bcc8c2" font-size="16">Decoded. If it looks suspicious,</text>
+<text x="670" y="266" fill="#bcc8c2" font-size="16">it is run in the sandbox.</text>
+<path d="M170 320V346" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M480 320V346" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M790 320V346" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M170 346H790" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M480 345V366" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M474 365h12l-6 9z" fill="#64756d"/>
+<rect x="30" y="374" width="900" height="76" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="50" y="420" fill="#eef4f1" font-size="21" class="h">Every clue adds points</text>
+<rect x="400" y="396" width="56" height="12" fill="#14e07e"/>
+<rect x="462" y="396" width="56" height="12" fill="#14e07e"/>
+<rect x="524" y="396" width="56" height="12" fill="#eef4f1"/>
+<rect x="586" y="396" width="56" height="12" fill="#eef4f1"/>
+<rect x="648" y="396" width="56" height="12" fill="#ff5247"/>
+<rect x="710" y="396" width="56" height="12" fill="#ff5247"/>
+<rect x="772" y="396" width="56" height="12" fill="#ff5247"/>
+<rect x="834" y="396" width="56" height="12" fill="#ff5247"/>
+<text x="400" y="433" fill="#bcc8c2" font-size="16">1 and 2</text>
+<text x="524" y="433" fill="#bcc8c2" font-size="16">3 and 4</text>
+<text x="648" y="433" fill="#bcc8c2" font-size="16">5 or more</text>
+<path d="M480 450V476" fill="none" stroke="#64756d" stroke-width="2"/>
+<path d="M474 475h12l-6 9z" fill="#64756d"/>
+<rect x="30" y="484" width="216" height="86" rx="4" fill="#14e07e"/>
+<text x="48" y="521" fill="#05130c" font-size="21" class="h">Nothing found</text>
+<text x="48" y="548" fill="#05130c" font-size="16">You are not disturbed</text>
+<rect x="258" y="484" width="216" height="86" rx="4" fill="#eef4f1"/>
+<text x="276" y="521" fill="#05130c" font-size="21" class="h">Not sure</text>
+<text x="276" y="548" fill="#05130c" font-size="16">Check where it came from</text>
+<rect x="486" y="484" width="216" height="86" rx="4" fill="#ff5247"/>
+<text x="504" y="521" fill="#05130c" font-size="21" class="h">Dangerous</text>
+<text x="504" y="548" fill="#05130c" font-size="16">Don't open it</text>
+<rect x="714" y="484" width="216" height="86" rx="4" fill="#0a0d0c" stroke="#64756d"/>
+<text x="732" y="521" fill="#eef4f1" font-size="21" class="h">Not fully checked</text>
+<text x="732" y="548" fill="#bcc8c2" font-size="16">Never called clean</text>
+</svg>

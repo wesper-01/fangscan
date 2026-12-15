@@ -28,7 +28,9 @@ Some malware checks whether it's being watched, and behaves if it is. fangscan r
 | **An Office file or PDF** | Reads macros, hidden files and links, without opening the document |
 | **A program** | Checks the signature, looks for stolen-password tricks and unpacks what it hides, without starting it |
 
-The details for each kind are in [How fangscan checks files](docs/DETECTION.md).
+![A new file goes to fangscan, which reads what it really is. Each kind of file gets its own check. Every clue adds points, and the points decide between nothing found, not sure and dangerous. A file can also end up as not fully checked.](docs/images/file-path.svg)
+
+More pictures like this one are in [Inside fangscan](docs/INSIDE.md), and the details for each kind are in [How fangscan checks files](docs/DETECTION.md).
 
 ### It says so when it doesn't know
 
@@ -40,7 +42,7 @@ fangscan never goes online. There's no account and nothing is uploaded. If you c
 
 ## Try it
 
-There's no public download yet. [Build the installer](#build-it), run `Fangscan-Setup-<version>.exe`, and fangscan sits in your taskbar from then on. It needs no administrator rights. Windows will warn you that it doesn't know the maker, because the app isn't code-signed.
+There's no public download yet. [Build the installer](#build-it), run `Fangscan-Setup-<version>.exe`, click **Install and open**, and fangscan sits in your taskbar from then on. It needs no administrator rights. Windows will warn you that it doesn't know the maker, because the app isn't code-signed.
 
 Then download something, or feed it a file yourself:
 
@@ -100,6 +102,7 @@ The sandbox needs Java 17 to 23, because Java 24 removed the security manager it
 | I want to | Read |
 |---|---|
 | use the app | [Guide](docs/GUIDE.md) |
+| see how it works, in pictures | [Inside fangscan](docs/INSIDE.md) |
 | know how a file is checked | [How fangscan checks files](docs/DETECTION.md) |
 | know what it can't do | [Limitations](docs/LIMITATIONS.md) |
 | judge how safe it is to run | [Threat model](docs/THREAT-MODEL.md) |

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" role="img" aria-label="Four walls around a script in the sandbox">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="500" rx="4" fill="#0a0d0c"/>
+<rect x="30" y="30" width="640" height="440" rx="4" fill="#121715" stroke="#14e07e"/>
+<text x="50" y="60" fill="#eef4f1" font-size="19" class="h">Windows AppContainer</text>
+<text x="50" y="83" fill="#bcc8c2" font-size="15">No network. No access to your files.</text>
+<rect x="60" y="96" width="580" height="344" rx="4" fill="#0a0d0c" stroke="#27302c"/>
+<text x="80" y="126" fill="#eef4f1" font-size="19" class="h">Windows job</text>
+<text x="80" y="149" fill="#bcc8c2" font-size="15">One process, 768 MB of memory, 60 s of processor time.</text>
+<rect x="90" y="162" width="520" height="248" rx="4" fill="#121715" stroke="#27302c"/>
+<text x="110" y="192" fill="#eef4f1" font-size="19" class="h">Java security manager</text>
+<text x="110" y="215" fill="#bcc8c2" font-size="15">Refuses files, network and starting programs.</text>
+<rect x="120" y="228" width="460" height="152" rx="4" fill="#0a0d0c" stroke="#27302c"/>
+<text x="140" y="258" fill="#eef4f1" font-size="19" class="h">Make-believe Windows</text>
+<text x="140" y="281" fill="#bcc8c2" font-size="15">Every answer the script gets is made up and written down.</text>
+<rect x="150" y="296" width="400" height="60" rx="4" fill="#eef4f1"/>
+<text x="350" y="333" fill="#05130c" font-size="21" class="h" text-anchor="middle">The script you downloaded</text>
+<text x="706" y="62" fill="#eef4f1" font-size="21" class="h">Time is up</text>
+<text x="706" y="91" fill="#bcc8c2" font-size="16">after 20 seconds. The run</text>
+<text x="706" y="114" fill="#bcc8c2" font-size="16">is then stopped.</text>
+<path d="M706 152H930" stroke="#27302c"/>
+<text x="706" y="192" fill="#eef4f1" font-size="21" class="h">A wall is missing?</text>
+<text x="706" y="221" fill="#bcc8c2" font-size="16">Then the script isn't run,</text>
+<text x="706" y="244" fill="#bcc8c2" font-size="16">and the file is reported as</text>
+<text x="706" y="267" fill="#bcc8c2" font-size="16">not fully checked.</text>
+<path d="M706 305H930" stroke="#27302c"/>
+<text x="706" y="345" fill="#eef4f1" font-size="21" class="h">Not a guarantee</text>
+<text x="706" y="374" fill="#bcc8c2" font-size="16">A bug in Windows or Java</text>
+<text x="706" y="397" fill="#bcc8c2" font-size="16">could still open a wall.</text>
+<text x="706" y="420" fill="#bcc8c2" font-size="16">The threat model says</text>
+<text x="706" y="443" fill="#bcc8c2" font-size="16">what is left.</text>
+</svg>

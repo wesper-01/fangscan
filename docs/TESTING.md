@@ -1,4 +1,4 @@
-[README](../README.md) | [Guide](GUIDE.md) | [How it checks files](DETECTION.md) | [Limits](LIMITATIONS.md) | [Architecture](ARCHITECTURE.md) | [Threat model](THREAT-MODEL.md) | [Testing](TESTING.md) | [Licensing](LICENSING.md)
+[README](../README.md) | [Guide](GUIDE.md) | [How it checks files](DETECTION.md) | [Inside](INSIDE.md) | [Limits](LIMITATIONS.md) | [Architecture](ARCHITECTURE.md) | [Threat model](THREAT-MODEL.md) | [Testing](TESTING.md) | [Licensing](LICENSING.md)
 
 # Testing
 
@@ -72,6 +72,8 @@ The memory figure is what Windows charged to the process (committed memory), whi
 ```powershell
 cargo test --test harness   # scorecard only; plain `cargo test` runs it too (not --release, which has no sandbox)
 ```
+
+![Samples lie in five folders. The real scanner checks a copy of every one, and each folder says what the answer must be.](images/harness.svg)
 
 It copies every sample to a temporary folder, scans them with the real `fangscan` binary, and prints a line per sample plus "Caught N of M malicious samples, F false alarms, W wrong verdicts". It fails if any verdict is wrong, so run it after every rule change.
 

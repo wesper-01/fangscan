@@ -6,7 +6,8 @@ fangscan is a second opinion, not an antivirus: keep Microsoft Defender on.
 
 1. Run `Fangscan-Setup-<version>.exe`. It installs for your Windows account only and needs no administrator rights.
 2. Windows may say "Windows protected your PC", because the app isn't code-signed. Click **More info**, then **Run anyway**.
-3. The fangscan window opens, and an icon with two fangs appears in the taskbar tray. It may be hidden under the **^** arrow.
+3. Click **Install and open**. It takes a few seconds.
+4. The fangscan window opens, and an icon with two fangs appears in the taskbar tray. It may be hidden under the **^** arrow.
 
 It starts with Windows from then on; **Settings** has a switch for that. To update, run the newer installer: your settings, reports and quarantine stay.
 
