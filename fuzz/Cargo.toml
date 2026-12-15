@@ -1,5 +1,5 @@
-# Coverage-guided fuzzing of fangscan's parsers with cargo-fuzz (libFuzzer). Needs nightly Rust and, on Windows, the
-# MSVC toolchain; the rest of fangscan stays on stable. See docs/TESTING.md, "Coverage-guided fuzzing".
+# Coverage-guided fuzzing of fangscan's parsers with cargo-fuzz (libFuzzer). Needs nightly Rust and, on Windows, MSVC
+# AddressSanitizer; the rest of fangscan stays on stable. See docs/TESTING.md, "Coverage-guided fuzzing".
 [package]
 name = "fangscan-fuzz"
 version = "0.0.0"

@@ -20,7 +20,7 @@ $env:FANGSCAN_FUZZ_ITERS = 400; $env:FANGSCAN_FUZZ_SEED = 12345
 cargo test --bin fangscan fuzz
 ```
 
-Coverage-guided targets in `fuzz/` compile the same parser source files as a separate library crate. CI runs `decompress`, `archive` and `script` for two minutes each on Windows with nightly Rust and MinGW. These runs cover archive/decompression and script decoding; PE, PDF and Office parsing do not yet have coverage-guided targets. The fuzz runs are useful smoke coverage, not evidence that the parsers are free of bugs.
+Coverage-guided targets in `fuzz/` compile the same parser source files as a separate library crate. CI runs `decompress`, `archive` and `script` for two minutes each on Windows with nightly Rust and MSVC AddressSanitizer. These runs cover archive/decompression and script decoding; PE, PDF and Office parsing do not yet have coverage-guided targets. The fuzz runs are useful smoke coverage, not evidence that the parsers are free of bugs.
 
 ## Results on the development PC
 
