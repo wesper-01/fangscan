@@ -87,7 +87,9 @@ jobs:
         run: |
           $vsRoot = Join-Path $env:ProgramFiles 'Microsoft Visual Studio'
           $toolsets = Get-ChildItem -Path $vsRoot -Directory | ForEach-Object {
-            Get-ChildItem -Path (Join-Path $_.FullName 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue
+            Get-ChildItem -Path $_.FullName -Directory | ForEach-Object {
+              Get-ChildItem -Path (Join-Path $_.FullName 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue
+            }
           }
           $toolset = $toolsets | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
           if ($null -eq $toolset) { throw 'MSVC toolset was not found' }
