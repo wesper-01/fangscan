@@ -2261,12 +2261,21 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
         // Half a conversion, none, or one cut off by a limit, is no use: the caller keeps the original.
         return if status == Some(0) && !trace.trim().is_empty() { Ok(trace) } else { Err("could not rewrite modern JavaScript".into()) };
     }
-    match status {
-        None => trace.push_str(&format!("{TIMED_OUT}\n")),
-        Some(0) => {}
-        Some(code) => trace.push_str(&format!("{CRASHED} (exit code {code:#x})\n")),
+    if let Some(line) = ending(status, &trace) {
+        trace.push_str(&line);
     }
     Ok(trace)
+}
+
+/// The line to add to the trace of a run that did not end well. JsBox always reports in first, so a JVM that ends
+/// normally without that line never ran the script.
+fn ending(status: Option<u32>, trace: &str) -> Option<String> {
+    match status {
+        None => Some(format!("{TIMED_OUT}\n")),
+        Some(0) if trace.starts_with("== guard security-manager") || trace.starts_with("unavailable: ") => None,
+        Some(0) => Some(format!("{CRASHED} (it never reported in)\n")),
+        Some(code) => Some(format!("{CRASHED} (exit code {code:#x})\n")),
+    }
 }
 
 /// The trace line for a run that the 20-second limit ended.
@@ -2577,6 +2586,16 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         fs::remove_file(&class).unwrap();
         assert!(built_sandbox(&out, &project).is_none(), "no classes");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sandbox_that_never_reports_in_is_not_a_finished_run() {
+        assert!(Run::read(&ending(Some(0), "").unwrap()).crashed, "silent, yet a normal exit");
+        assert!(ending(Some(0), "call WScript.Echo(1)\n").is_some(), "its first line is missing");
+        assert!(ending(Some(0), "== guard security-manager\r\n").is_none());
+        assert!(ending(Some(0), "unavailable: no SecurityManager\r\n").is_none(), "reported as such by the caller");
+        assert!(Run::read(&ending(Some(1), "== guard security-manager\r\n").unwrap()).crashed);
+        assert!(Run::read(&ending(None, "== guard security-manager\r\n").unwrap()).timed_out);
     }
 
     #[test]

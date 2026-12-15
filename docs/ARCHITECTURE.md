@@ -64,7 +64,7 @@ JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every l
 
 | Prefix | Written when |
 |---|---|
-| `== guard security-manager` | the SecurityManager is in place (first line) |
+| `== guard security-manager` | the SecurityManager is in place (first line; a run that ends without it counts as stopped early) |
 | `call <path>(<args>)` | a simulated object's method is called |
 | `new <path>(<args>)` | a simulated object is created |
 | `set <path> = <value>` | a property of a simulated object is set |
