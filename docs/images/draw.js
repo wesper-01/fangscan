@@ -155,10 +155,10 @@ save('build',960,298,'Windows, Rust and JDK 17 go into package.ps1, which makes 
 b=page(40,78,72,94,C.text)+t(76,198,'A download',{mid:true})+right(120,166,124);
 [['app/','The taskbar app','and its window',C.line,0],['src/','The scanner,','in Rust, no crates',C.green,1],['jsbox/','The sandbox for','JavaScript, in Java',C.line,2]].forEach(([a,s,u,c,i])=>{const x=166+i*266;b+=box(x,56,232,136,C.panel,c)+M(x+20,96,a,{c:C.text,size:24})+lines(x+20,130,[s,u])+(i<2?right(x+232,x+266,124):'')});
 b+=line('M30 226H930',C.line);
-[['shield/','Checks PowerShell,','experimental, off'],['site/','The website',''],['docs/','These pages','and pictures']].forEach(([a,s,u],i)=>{const x=30+i*304;b+=box(x,250,292,104)+M(x+20,286,a,{c:C.text,size:20})+lines(x+20,313,[s,u].filter(Boolean),{size:15})});
+[['shield/','Checks PowerShell,','experimental, off'],['site/','The website',''],['package.ps1','Builds the installer','and the ZIP']].forEach(([a,s,u],i)=>{const x=30+i*304;b+=box(x,250,292,104)+M(x+20,286,a,{c:C.text,size:20})+lines(x+20,313,[s,u].filter(Boolean),{size:15})});
 b+=box(30,372,900,104,C.raised,null);
 [['tests/','Tests'],['harness/','Harmless samples'],['fuzz/','Broken input'],['testkit/','For a sealed test PC']].forEach(([a,s],i)=>{const x=50+i*222;b+=M(x,416,a,{c:C.green,size:20})+t(x,444,s)});
-save('code-map',960,506,'A download goes to app, which asks src, the scanner, which uses jsbox, the JavaScript sandbox. Beside them are shield, site and docs. Tests, harness, fuzz and testkit check it all',b);
+save('code-map',960,506,'A download goes to app, which asks src, the scanner, which uses jsbox, the JavaScript sandbox. Beside them are shield, site and package.ps1. Tests, harness, fuzz and testkit check it all',b);
 
 // 14. one clickable picture for each page of the docs
 const nest=(n,c)=>[...Array(n)].map((_,i)=>line(`M${22+i*11} ${20+i*9}h${92-i*22}v${72-i*18}h${-(92-i*22)}z`,i?C.edge:c)).join('');
@@ -172,7 +172,28 @@ architecture:['Understand the code','Architecture',rect(22,22,36,26,C.green)+rec
 testing:['Run or add tests','Testing',[0,1,2].map(i=>line(`M24 ${30+i*27}l7 7 12-13`,i===1?C.edge:C.green,4)+rect(54,27+i*27,60-i*9,6,C.edge)).join('')],
 security:['Report a security hole','Security policy',rect(22,28,92,60,C.raised)+line('M22 28l46 34 46-34',C.text,3)+alarm(92,14,30)],
 contributing:['Help out','Contributing',rect(22,20,66,76,C.raised,4)+rows2(32,36,[46,36])+rect(76,52,40,40,C.green,4)+line('M96 62v20M86 72h20',C.ink,4)],
+code:['Build it or read it','The code',M(68,74,'</>',{c:C.green,size:44,mid:true})],
 design:['Why it looks like this','Design',rect(22,20,30,74,C.green)+rect(54,20,30,74,C.text)+rect(86,20,30,74,C.red)],
 };
 fs.mkdirSync(out+'/go',{recursive:true});
 for(const [name,[a,s,d]] of Object.entries(tiles))save('go/'+name,400,114,`${a}: ${s}`,`<rect x=".5" y=".5" width="399" height="113" rx="4" fill="${C.panel}" stroke="${C.line}"/>\n`+d+h(140,54,a,{size:20})+t(140,81,s,{c:C.green,size:16}));
+
+// 15. the cover of the README: the mouth from the app, which opens once
+const jaw='M-900 -200H1260V2H360C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2H-900Z';
+b='<style>@keyframes up{from{transform:translateY(150px)}}@keyframes down{from{transform:translateY(-150px)}}.up{animation:up 1.1s .3s cubic-bezier(.2,.8,.2,1) both}.down{animation:down 1.1s .3s cubic-bezier(.2,.8,.2,1) both}@media(prefers-reduced-motion:reduce){.up,.down{animation:none}}</style>\n';
+b+='<linearGradient id="bone" gradientUnits="userSpaceOnUse" x1="0" y1="-30" x2="0" y2="92"><stop offset="0" stop-color="#121715"/><stop offset=".5" stop-color="#3d4a44"/><stop offset="1" stop-color="#eef4f1"/></linearGradient>\n';
+b+='<g>'+h(480,262,'fangscan',{mid:true,size:104})+h(480,318,'Is this download safe?',{mid:true,size:34,c:C.green})+'</g>\n';
+b+=`<g class="up"><path transform="translate(0 28) scale(2.667 2)" d="${jaw}" fill="url(#bone)"/></g>\n<g class="down"><path transform="translate(0 492) scale(2.667 -2)" d="${jaw}" fill="url(#bone)"/></g>\n`;
+save('cover',960,520,'fangscan. Is this download safe?',b);
+
+// 16. the doors of the README: each is the summary of something that folds open
+const doors={
+'plays-dead':['It catches scripts that play dead','Harmless while you watch. Not on a real PC.',rect(30,34,62,44,C.edge,4)+rect(54,78,14,12,C.edge)+rect(42,90,38,5,C.edge)+rect(104,34,62,44,C.red,4)+rect(128,78,14,12,C.red)+rect(116,90,38,5,C.red)+line('M48 56h26',C.ink,4)+alarm(123,44,24,C.ink,C.red)],
+boxes:['It opens the box inside the box','Even a locked one, if the password is in its name.',[0,1,2].map(i=>line(`M${42+i*16} ${22+i*13}h${112-i*32}v${84-i*26}h${-(112-i*32)}z`,i===2?C.red:C.edge,3)).join('')],
+kinds:['It treats every kind of file its own way','Only JavaScript is run, and only in a sealed sandbox.',[[C.green,'JS'],[C.edge,'PDF'],[C.text,'EXE']].map(([c,s],i)=>rect(30+i*47,32,42,62,c,3)+M(51+i*47,69,s,{c:C.ink,size:17,mid:true})).join('')],
+file:['It tells you what to do','In plain words, with the reasons next to it.',[0,1,2].map(i=>line(`M40 ${36+i*26}l8 8 14-15`,C.green,5)+rect(80,32+i*26,82-i*14,8,C.text)).join('')],
+unknown:["It says so when it doesn't know",'A file it could not check is never called clean.',page(62,18,70,90)+M(97,82,'?',{c:C.text,size:46,mid:true})],
+stays:['It keeps your files on your PC','No uploads, no account, no update check.',lock(0,0,C.green).replace(/^/,'<g transform="translate(70 24) scale(1.4)">')+'</g>\n'],
+};
+fs.mkdirSync(out+'/door',{recursive:true});
+for(const [name,[a,s,d]] of Object.entries(doors))save('door/'+name,920,126,a+'. '+s,`<rect x=".5" y=".5" width="919" height="125" rx="4" fill="${C.panel}" stroke="${C.line}"/>\n`+d+h(204,60,a,{size:32})+t(204,94,s,{size:21}));

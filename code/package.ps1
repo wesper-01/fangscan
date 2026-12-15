@@ -37,7 +37,7 @@ Copy-Item "$root\jsbox\rhino.jar", "$root\jsbox\typescript.js", "$root\jsbox\typ
 Copy-Item "$target\release\fangscan.exe" "$app\scanner\"
 if ($WithShield) { Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" } # used only once the user turns it on
 Copy-Item "$target\release\fangscan-app.exe" "$app\Fangscan.exe"
-Copy-Item "$root\docs\GUIDE.md" "$app\README.md" # the user guide; the repository's README is for GitHub
+Copy-Item "$root\..\docs\GUIDE.md" "$app\README.md" # the user guide; the repository's README is for GitHub
 Copy-Item "$root\THIRD-PARTY-NOTICES.txt" $app
 Remove-Item -Recurse -Force "$dist\stage"
 

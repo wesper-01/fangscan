@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 126" role="img" aria-label="It opens the box inside the box. Even a locked one, if the password is in its name.">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="920" height="126" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="919" height="125" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M42 22h112v84h-112z" fill="none" stroke="#64756d" stroke-width="3"/>
+<path d="M58 35h80v58h-80z" fill="none" stroke="#64756d" stroke-width="3"/>
+<path d="M74 48h48v32h-48z" fill="none" stroke="#ff5247" stroke-width="3"/>
+<text x="204" y="60" fill="#eef4f1" font-size="32" class="h">It opens the box inside the box</text>
+<text x="204" y="94" fill="#bcc8c2" font-size="21">Even a locked one, if the password is in its name.</text>
+</svg>

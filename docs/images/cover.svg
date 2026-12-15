@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" role="img" aria-label="fangscan. Is this download safe?">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="960" height="520" rx="4" fill="#0a0d0c"/>
+<style>@keyframes up{from{transform:translateY(150px)}}@keyframes down{from{transform:translateY(-150px)}}.up{animation:up 1.1s .3s cubic-bezier(.2,.8,.2,1) both}.down{animation:down 1.1s .3s cubic-bezier(.2,.8,.2,1) both}@media(prefers-reduced-motion:reduce){.up,.down{animation:none}}</style>
+<linearGradient id="bone" gradientUnits="userSpaceOnUse" x1="0" y1="-30" x2="0" y2="92"><stop offset="0" stop-color="#121715"/><stop offset=".5" stop-color="#3d4a44"/><stop offset="1" stop-color="#eef4f1"/></linearGradient>
+<g><text x="480" y="262" fill="#eef4f1" font-size="104" class="h" text-anchor="middle">fangscan</text>
+<text x="480" y="318" fill="#14e07e" font-size="34" class="h" text-anchor="middle">Is this download safe?</text>
+</g>
+<g class="up"><path transform="translate(0 28) scale(2.667 2)" d="M-900 -200H1260V2H360C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2H-900Z" fill="url(#bone)"/></g>
+<g class="down"><path transform="translate(0 492) scale(2.667 -2)" d="M-900 -200H1260V2H360C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2H-900Z" fill="url(#bone)"/></g>
+</svg>

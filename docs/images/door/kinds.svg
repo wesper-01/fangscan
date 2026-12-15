@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 126" role="img" aria-label="It treats every kind of file its own way. Only JavaScript is run, and only in a sealed sandbox.">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="920" height="126" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="919" height="125" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="30" y="32" width="42" height="62" rx="3" fill="#14e07e"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="51" y="69" fill="#05130c" font-size="17" text-anchor="middle">JS</text>
+<rect x="77" y="32" width="42" height="62" rx="3" fill="#64756d"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="98" y="69" fill="#05130c" font-size="17" text-anchor="middle">PDF</text>
+<rect x="124" y="32" width="42" height="62" rx="3" fill="#eef4f1"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="145" y="69" fill="#05130c" font-size="17" text-anchor="middle">EXE</text>
+<text x="204" y="60" fill="#eef4f1" font-size="32" class="h">It treats every kind of file its own way</text>
+<text x="204" y="94" fill="#bcc8c2" font-size="21">Only JavaScript is run, and only in a sealed sandbox.</text>
+</svg>

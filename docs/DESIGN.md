@@ -34,4 +34,6 @@ The page `--html` writes uses the same block, labels and words as the app, so a 
 
 ## The README and the docs
 
+The README is the front page, so the top of the repository holds only it, `code/` and `docs/`. It opens like a mouth: the cover first, then doors to click for whoever wants to know more. The jaws of the cover open once and stay open.
+
 Pictures carry the explanation, text only what has to be copied or read exactly. `node docs/images/draw.js` draws all of them in this palette. Every picture says in its alt text everything it shows, for people who can't see it.

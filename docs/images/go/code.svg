@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 114" role="img" aria-label="Build it or read it: The code">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="400" height="114" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="399" height="113" rx="4" fill="#121715" stroke="#27302c"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="68" y="74" fill="#14e07e" font-size="44" text-anchor="middle">&lt;/></text>
+<text x="140" y="54" fill="#eef4f1" font-size="20" class="h">Build it or read it</text>
+<text x="140" y="81" fill="#14e07e" font-size="16">The code</text>
+</svg>

@@ -2,7 +2,7 @@
 
 # Architecture
 
-fangscan has three programs, one scanner library-in-a-binary, and one Java class. Nothing goes online.
+fangscan has three programs, one scanner library-in-a-binary, and one Java class. Nothing goes online. Paths on this page start in [`code/`](../code).
 
 | Part | Language | What it does |
 |---|---|---|

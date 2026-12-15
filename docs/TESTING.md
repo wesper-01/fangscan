@@ -2,7 +2,7 @@
 
 # Testing
 
-No test uses real malware, and none should. Every sample is harmless: it copies a trick, not its damage, and any web address in it is `203.0.113.7` (reserved for documentation, RFC 5737).
+No test uses real malware, and none should. Every sample is harmless: it copies a trick, not its damage, and any web address in it is `203.0.113.7` (reserved for documentation, RFC 5737). Commands and paths on this page start in [`code/`](../code).
 
 ## Suites
 

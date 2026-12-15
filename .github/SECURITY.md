@@ -12,8 +12,8 @@ This is a one-person project. There is no bounty and no guaranteed response time
 
 In scope: escaping the JavaScript sandbox, crashing or hanging the scanner with a file, making a file be reported as clean when it was not checked, the local app server, the installer, the PowerShell shield.
 
-Out of scope: malware fangscan does not detect (it is a rule-based second opinion; see [docs/LIMITATIONS.md](docs/LIMITATIONS.md)), and attacks that need code already running on the PC.
+Out of scope: malware fangscan does not detect (it is a rule-based second opinion; see [docs/LIMITATIONS.md](../docs/LIMITATIONS.md)), and attacks that need code already running on the PC.
 
 ## What to expect
 
-The sandbox and its limits are described in [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md), including the known gaps that block a release.
+The sandbox and its limits are described in [docs/THREAT-MODEL.md](../docs/THREAT-MODEL.md), including the known gaps that block a release.

@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# All of the code is in this folder; the top of the repository is the README, for visitors.
+defaults:
+  run:
+    working-directory: code
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -110,7 +115,7 @@ jobs:
 
       - name: Build fuzz targets
         shell: bash
-        working-directory: fuzz
+        working-directory: code/fuzz
         run: |
           for target in decompress archive script; do
             cargo +"$FUZZ_TOOLCHAIN" fuzz build "$target" --sanitizer address
@@ -118,7 +123,7 @@ jobs:
 
       - name: Run each fuzz target for two minutes
         shell: bash
-        working-directory: fuzz
+        working-directory: code/fuzz
         run: |
           for target in decompress archive script; do
             echo "::group::$target"

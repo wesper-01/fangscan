@@ -1,4 +1,4 @@
-/* The same design as the app, see DESIGN.md. */
+/* The same design as the app, see docs/DESIGN.md. */
 :root {
   color-scheme: dark;
   --ground: #0a0d0c; --panel: #121715; --line: #27302c; --edge: #64756d;

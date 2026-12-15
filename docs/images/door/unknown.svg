@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 126" role="img" aria-label="It says so when it doesn't know. A file it could not check is never called clean.">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="920" height="126" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="919" height="125" rx="4" fill="#121715" stroke="#27302c"/>
+<path d="M62 18h48l22 22v68h-70z" fill="#1c2421"/>
+<path d="M110 18v22h22z" fill="#64756d"/>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="97" y="82" fill="#eef4f1" font-size="46" text-anchor="middle">?</text>
+<text x="204" y="60" fill="#eef4f1" font-size="32" class="h">It says so when it doesn't know</text>
+<text x="204" y="94" fill="#bcc8c2" font-size="21">A file it could not check is never called clean.</text>
+</svg>

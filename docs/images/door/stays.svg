@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 126" role="img" aria-label="It keeps your files on your PC. No uploads, no account, no update check.">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="920" height="126" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="919" height="125" rx="4" fill="#121715" stroke="#27302c"/>
+<g transform="translate(70 24) scale(1.4)"><path d="M9 22V12a13 13 0 0 1 26 0V22" fill="none" stroke="#14e07e" stroke-width="5"/>
+<rect x="0" y="22" width="44" height="34" rx="4" fill="#14e07e"/>
+<circle cx="22" cy="36" r="4" fill="#05130c"/>
+<rect x="20.5" y="38" width="3" height="9" rx="0" fill="#05130c"/>
+</g>
+<text x="204" y="60" fill="#eef4f1" font-size="32" class="h">It keeps your files on your PC</text>
+<text x="204" y="94" fill="#bcc8c2" font-size="21">No uploads, no account, no update check.</text>
+</svg>

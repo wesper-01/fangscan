@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 506" role="img" aria-label="A download goes to app, which asks src, the scanner, which uses jsbox, the JavaScript sandbox. Beside them are shield, site and docs. Tests, harness, fuzz and testkit check it all">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 506" role="img" aria-label="A download goes to app, which asks src, the scanner, which uses jsbox, the JavaScript sandbox. Beside them are shield, site and package.ps1. Tests, harness, fuzz and testkit check it all">
 <style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
 <rect width="960" height="506" rx="4" fill="#0a0d0c"/>
 <path d="M40 78h50l22 22v72h-72z" fill="#eef4f1"/>
@@ -31,9 +31,9 @@
 <text style="font-family:'Cascadia Mono',Consolas,monospace" x="354" y="286" fill="#eef4f1" font-size="20">site/</text>
 <text x="354" y="313" fill="#bcc8c2" font-size="15">The website</text>
 <rect x="638" y="250" width="292" height="104" rx="4" fill="#121715" stroke="#27302c"/>
-<text style="font-family:'Cascadia Mono',Consolas,monospace" x="658" y="286" fill="#eef4f1" font-size="20">docs/</text>
-<text x="658" y="313" fill="#bcc8c2" font-size="15">These pages</text>
-<text x="658" y="336" fill="#bcc8c2" font-size="15">and pictures</text>
+<text style="font-family:'Cascadia Mono',Consolas,monospace" x="658" y="286" fill="#eef4f1" font-size="20">package.ps1</text>
+<text x="658" y="313" fill="#bcc8c2" font-size="15">Builds the installer</text>
+<text x="658" y="336" fill="#bcc8c2" font-size="15">and the ZIP</text>
 <rect x="30" y="372" width="900" height="104" rx="4" fill="#1c2421"/>
 <text style="font-family:'Cascadia Mono',Consolas,monospace" x="50" y="416" fill="#14e07e" font-size="20">tests/</text>
 <text x="50" y="444" fill="#bcc8c2" font-size="16">Tests</text>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 126" role="img" aria-label="It catches scripts that play dead. Harmless while you watch. Not on a real PC.">
+<style>text{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}.h{font-family:Bahnschrift,"DIN Alternate","Segoe UI",system-ui,sans-serif;font-weight:600}</style>
+<rect width="920" height="126" rx="4" fill="#0a0d0c"/>
+<rect x=".5" y=".5" width="919" height="125" rx="4" fill="#121715" stroke="#27302c"/>
+<rect x="30" y="34" width="62" height="44" rx="4" fill="#64756d"/>
+<rect x="54" y="78" width="14" height="12" rx="0" fill="#64756d"/>
+<rect x="42" y="90" width="38" height="5" rx="0" fill="#64756d"/>
+<rect x="104" y="34" width="62" height="44" rx="4" fill="#ff5247"/>
+<rect x="128" y="78" width="14" height="12" rx="0" fill="#ff5247"/>
+<rect x="116" y="90" width="38" height="5" rx="0" fill="#ff5247"/>
+<path d="M48 56h26" fill="none" stroke="#05130c" stroke-width="4"/>
+<g transform="translate(123 44) scale(1.5)"><path d="M5 0h6l5 5v6l-5 5H5l-5-5V5z" fill="#05130c"/>
+<path d="M7 3v6h2V3zM7 11v2h2v-2z" fill="#ff5247"/>
+</g>
+<text x="204" y="60" fill="#eef4f1" font-size="32" class="h">It catches scripts that play dead</text>
+<text x="204" y="94" fill="#bcc8c2" font-size="21">Harmless while you watch. Not on a real PC.</text>
+</svg>
