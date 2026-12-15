@@ -4,16 +4,16 @@ fangscan has three programs, one scanner library-in-a-binary, and one Java class
 
 | Part | Language | What it does |
 |---|---|---|
-| `src/` → `fangscan.exe` | Rust, no crates | The scanner. Reads files, unpacks archives, decodes scripts, inspects programs, runs JavaScript in the sandbox, scores, prints a report and an optional HTML report. |
+| `src/` → `fangscan.exe` | Rust, no crates | The scanner. Reads files, decodes scripts, inspects programs, runs JavaScript in the sandbox, scores, prints a report and an optional HTML report. The same program, started as `fangscan --worker`, is the parser worker that unpacks archives and reads documents. |
 | `jsbox/JsBox.java` | Java 11 bytecode, run on Java 17 | The JavaScript sandbox. One process per run. |
 | `app/` → `Fangscan.exe` | Rust | Taskbar app: watches Downloads and Desktop, runs the scanner, serves its window on `127.0.0.1`, quarantine, installer and uninstaller. |
-| `shield/` → `fangscan_shield.dll` | Rust | Optional AMSI provider for PowerShell (off by default, see [THREAT-MODEL.md](THREAT-MODEL.md)). |
+| `shield/` → `fangscan_shield.dll` | Rust | Experimental AMSI provider for PowerShell (off by default, packed only with `package.ps1 -WithShield`, see [THREAT-MODEL.md](THREAT-MODEL.md)). |
 
 ## How a file is checked
 
 Words used below, and in all docs: **static analysis** means reading bytes without running anything. **Decoding** means undoing obfuscation (base64, gzip, XOR, string joins) to read hidden text. **Emulation** means running the script in an interpreter whose environment is fake. **Simulation** means Windows objects the script calls (`WScript.Shell`, `fetch`, `fs`) are stand-ins that record the call and return made-up answers. fangscan never runs a file as a real program.
 
-1. `main.rs` walks the folders and hands each file to a worker thread. Each file runs inside `catch_unwind`: if a parser panics, that file is reported as *not fully checked* and the scan goes on.
+1. `main.rs` walks the folders and hands each file to a thread. Archives, PDF and Office files go to that thread's **parser worker process** (below); everything else is checked in the scanner under `catch_unwind`: if a parser panics, that file is reported as *not fully checked* and the scan goes on.
 2. `scan_as` reads up to 16 MB (scripts) and decides what the file really is from its content, not its name.
 3. By kind:
    - **Archives** (`archive.rs`, `sevenzip.rs`, `unrar.rs`, `cab.rs`, `disc.rs`, `disk.rs`): unpacked in memory, 3 levels deep, at most 64 MB per entry and 512 MB per archive; RAR unpacking stops after 60 s. A damaged or unreadable archive is reported as not fully checked.
@@ -28,18 +28,32 @@ Words used below, and in all docs: **static analysis** means reading bytes witho
 |---|---|
 | 0 | every file was checked, nothing flagged |
 | 1 | something was flagged |
-| 2 | fangscan itself failed (bad arguments, no files) |
-| 3 | nothing flagged, but at least one file was not fully checked |
+| 2 | fangscan itself failed (bad arguments, a report that can't be written) |
+| 3 | nothing flagged, but at least one file or folder was missing, could not be fully checked, or is of a kind fangscan has no checks for (listed apart) |
+
+## The parser worker
+
+`src/worker.rs`. Each scanning thread keeps one worker process, `fangscan --worker <scratch folder>`, and starts a new one after any failure.
+
+- **Start** (`contain.rs`): the scanner makes a write-restricted copy of its own token (`CreateRestrictedToken` with `DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED`, restricting SIDs RESTRICTED, the logon SID and Everyone), starts the worker suspended with it (`CreateProcessAsUserW`), passes only the worker's three pipe handles, puts it in a job (2 GB committed memory, 900 s CPU, killed with fangscan), then **reads the token back**. Unless it has exactly those restricting SIDs and no privilege but SeChangeNotify, the worker is killed and the file is not fully checked.
+- **Scratch folder**: `%TEMP%\fangscan-worker-<pid>-<n>`, the only user folder the RESTRICTED SID may write to. The worker points TEMP and TMP there. It is deleted when the worker ends; leftovers older than an hour are cleaned up at the next start.
+- **Protocol, version 1**: one JSON line each way. The request names the file and the options. The answer holds the findings for that file. The scanner treats the answer as hostile input: line at most 8 MB, strings 16 KB, lists 2,000 items, nesting 5 deep, version must be 1, every finding must be for the file asked about, weights 0 to 20, labels only ones fangscan uses; scores are recomputed. Anything else kills the worker.
+- **Time**: 300 s wall time per file, then the worker is killed.
+- Any failure (crash, timeout, job limit hit, malformed answer, token not confirmed) gives the file a *not fully checked* reason that says the worker failed and nothing inside the file is known.
+- What an archive can put in an answer is bounded before it is sent: the 50 worst findings, then 20 notes per kind of problem and a count of the rest, with long names and texts cut. Otherwise an archive with thousands of odd entries would get its whole answer refused, and the detection in it lost.
+- In debug builds a file named `fangscan-worker-<fault>.*` makes the worker misbehave on purpose; release builds have no such switch. `tests/synthetic.rs` uses it, and shortens the time limit with `FANGSCAN_WORKER_TIMEOUT`, also debug only.
 
 ## The JavaScript sandbox
 
 `detonate()` in `main.rs` starts:
 
 ```
-java -Xmx256m -Xss4m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Djava.security.manager=allow -cp <jsbox> JsBox <file> <profile> <name> <typescript.js>
+java -Xmx256m -Xss4m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Djava.security.manager=allow -cp <jsbox> JsBox - <profile> <name> <typescript.js>
 ```
 
-- `contain.rs` starts it suspended with no window, puts it in a Windows **job object** (no child processes, 768 MB memory, killed when fangscan exits, no UI access), then resumes it. If the job can't be set up, the process is killed and the file is reported as not fully checked.
+- The sample is not written to disk for the sandbox: `-` tells JsBox to read it from stdin (a length line, then the bytes, then the patterns), at most 64 MB, checked on both sides.
+- `contain.rs` starts it suspended with no window in an **AppContainer** (profile `fangscan.sandbox`, no capabilities, child processes refused), puts it in a Windows **job object** (one process, 768 MB memory, 60 s CPU, killed when fangscan exits, no UI access), checks that the token really is an AppContainer token, then resumes it. If any step fails, the process is killed and the file is reported as not fully checked.
+- The AppContainer can read only what is granted to its SID: the Java runtime, `jsbox.jar`, Rhino, TypeScript and a scratch folder of its own. Permissions of the folders above those are never changed.
 - Rust kills the run after 20 s; JsBox stops itself after 50 million interpreted instructions, or after 3 s stuck in one call.
 - Inside: Rhino in interpreted mode, `initSafeStandardObjects`, a `ClassShutter` that refuses every Java class, and Java names (`java`, `Packages`, `getClass` and others) replaced by traps that log the attempt. Behind that, Java's `SecurityManager` refuses files, network, process start and reflection. On a Java without a SecurityManager (24 and later) JsBox refuses to run and reports `unavailable:`.
 - Profiles: `vm` (looks like an analysis VM), `pc` (looks like a real PC), the eleven single-sign profiles used by trigger discovery, and `convert`, which runs the bundled TypeScript 4.9.5 compiler to rewrite modern JavaScript into ES5 first.

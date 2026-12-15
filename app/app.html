@@ -282,13 +282,16 @@ function fileRow(f) {
 }
 function home() {
   const waiting = files().length, bad = badFiles().length, p = document.createDocumentFragment(), places = state.folders.join(" and ");
-  const text = el("div"), acts = box("group"), unsure = state.unchecked.length;
+  const text = el("div"), acts = box("group");
+  // The reasons are gone after a restart, but the history still says how many there were.
+  const [, looked, danger, odd, , missed] = state.history[state.history.length - 1] || [], unsure = state.unchecked.length || missed || 0;
   // Files the last scan could not fully check are never shown as safe.
   const level = bad ? "danger" : waiting || unsure ? "check" : "safe";
   text.append(el("h1", "", waiting ? plural(waiting, "file needs you", "files need you") : unsure ? plural(unsure, "file not fully checked", "files not fully checked") : "Nothing needs you"), el("p", "lead",
     bad ? (bad === 1 ? "One looks dangerous. Don't open it" : num(bad) + " look dangerous. Don't open them") + " until you've seen what to do."
       : waiting ? "It may be fine. See what stood out, and decide."
-      : unsure ? "They are not known to be clean. The reasons are listed below."
+      : unsure ? "They are not known to be clean. " + (state.unchecked.length ? "The reasons are listed below." : "Scan them again to see why.")
+      : looked && !danger && !odd ? "The latest scan looked at " + plural(looked, "file", "files") + " and flagged nothing."
       : state.watching ? "New files in " + places + " are checked as they arrive." : "fangscan isn't watching " + places + " right now."));
   if (waiting) acts.append(button(waiting === 1 ? "See the file" : "See all " + num(waiting), () => go("results"), "button main"));
   acts.append(button("Scan " + places, start("watched"), waiting ? "button" : "button main"));
@@ -311,14 +314,15 @@ function home() {
   const last = state.history.slice(-5).reverse(), checks = box("checks", el("h2", "", "Last checked"));
   for (const [time, count, danger, odd, title, unchecked] of last) {
     // A scan that could not check everything never reads "Nothing found".
-    const result = el("span", "result", danger ? plural(danger, "dangerous file", "dangerous files") : odd ? plural(odd, "file to look at", "files to look at") : unchecked ? plural(unchecked, "file not fully checked", "files not fully checked") : "Nothing found");
+    const result = el("span", "result", danger ? plural(danger, "dangerous file", "dangerous files") : odd ? plural(odd, "file to look at", "files to look at") : unchecked ? plural(unchecked, "file not fully checked", "files not fully checked") : "Nothing flagged");
     result.style.color = danger ? "var(--danger)" : odd || unchecked ? "var(--check)" : "var(--mute)";
     checks.append(box("", el("span", "", title === "dropped files" ? "Dropped files" : title), el("time", "", when(time)), result, el("time", "", count > 1 ? num(count) + " files" : "")));
   }
   if (!last.length) checks.append(el("p", "mute", "Nothing yet. Scan " + places + " to see the first result here."));
+  if (state.unsupported) checks.append(el("p", "mute", "Some files in the last scan are kinds fangscan has no checks for, such as photos and music. Those are not known to be clean."));
   p.append(box("ledger", week(), checks));
   if (state.unchecked.length) {
-    const list = box("checks unchecked", el("h2", "", "Not fully checked in the last scan"), el("p", "mute", "These are not known to be clean. fangscan did not finish looking at them, for the reason given."));
+    const list = box("checks unchecked", el("h2", "", "Not fully checked in the last scan"), el("p", "mute", "These are not known to be clean. The reason is given for each."));
     for (const [at, why] of state.unchecked) list.append(box("", el("span", "", at), el("span", "result", why)));
     p.append(list);
   }
@@ -565,7 +569,7 @@ async function refresh() {
   if (was && !busy && view === "home") return go(hits.length ? "results" : "home");
   if (scanning && busy) return progress();
   // Redraw only when something on the page changed, so nothing moves under the mouse.
-  const shown = s => s && JSON.stringify([s.history, s.unchecked, s.version, s.watching, s.settings, s.shield, s.stopped, !!(s.running || s.queued)]);
+  const shown = s => s && JSON.stringify([s.history, s.unchecked, s.unsupported, s.version, s.watching, s.settings, s.shield, s.stopped, !!(s.running || s.queued)]);
   if (shown(before) !== shown(state) && view !== "file" && view !== "quarantine") paint(); else tabs();
 }
 async function tick() {

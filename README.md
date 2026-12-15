@@ -118,7 +118,7 @@ Fangscan\scanner\fangscan.exe [--html report.html] <file-or-folder>...
 Fangscan\scanner\fangscan.exe --quarantine <file>... | --allow <file>... | --restore <id>... | --list-quarantine
 ```
 
-Exit code 0 means everything was checked and nothing was flagged, 1 means something was flagged, 3 means nothing was flagged but some files could not be fully checked, 2 means an error.
+Exit code 0 means everything was checked and nothing was flagged, 1 means something was flagged, 3 means nothing was flagged but some files were missing, could not be fully checked, or are kinds fangscan has no checks for (such as photos), 2 means an error.
 
 ## Building
 

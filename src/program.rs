@@ -642,7 +642,7 @@ mod tests {
         pe.extend_from_slice(b"..vssadmin delete shadows /all..");
         let seen = examine_unsigned(&pe).expect("no certificate, so no file is needed");
         assert!(seen.reasons.iter().any(|r| r.1 == "not signed"), "{:?}", seen.reasons);
-        assert!(seen.reasons.iter().any(|r| r.0 == 5), "{:?}", seen.reasons);
+        assert!(seen.reasons.iter().any(|r| r.0 == 5 && r.1.contains("deletes shadow copies")), "{:?}", seen.reasons);
         let java = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|d| d.join("java.exe")).find(|p| p.exists()).unwrap();
         assert!(examine_unsigned(&fs::read(java).unwrap()).is_none(), "a signed program must be verified as a file");
     }

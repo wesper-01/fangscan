@@ -233,53 +233,7 @@ pub fn grant_read(path: &Path) -> io::Result<()> {
     // SAFETY: `name` is NUL-terminated; the descriptor and the new ACL are freed below with LocalFree, as documented.
     let error = unsafe {
         let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
-        if error == 0 && allows(dacl, sid, folder, READ) {
-            LocalFree(descriptor);
-            return Ok(());
-        }
-        if error == 0 {
-            error = SetEntriesInAclW(1, &raw const access, dacl, &mut new);
-        }
-        if error == 0 {
-            error = SetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), new, null_mut());
-        }
-        LocalFree(new);
-        LocalFree(descriptor);
-        error
-    };
-    if error == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(error as i32)) }
-}
-
-/// Lets the sandbox traverse a parent directory to reach a granted runtime folder, without exposing its contents.
-pub fn grant_traverse(path: &Path) -> io::Result<()> {
-    let sid = profile()?.sid;
-    let name = wide(path.as_os_str());
-    let access = ExplicitAccess {
-        permissions: TRAVERSE,
-        mode: 1, // GRANT_ACCESS
-        inheritance: 0,
-        trustee: Trustee { multiple: null_mut(), operation: 0, form: 0, kind: 0, name: sid },
-    };
-    // Keep ACL updates serialized with grant_read so concurrent scanners cannot overwrite one another's ACEs.
-    // SAFETY: the name is NUL-terminated; the handle is closed by Handle's drop.
-    let lock = Handle(unsafe { CreateMutexW(null(), 0, wide(OsStr::new("Local\\fangscan-sandbox-grant")).as_ptr()) });
-    // SAFETY: the handle is open, or null, which the wait refuses; an abandoned mutex (0x80) is still ours.
-    if lock.0.is_null() || !matches!(unsafe { WaitForSingleObject(lock.0, 60_000) }, 0 | 0x80) {
-        return Err(failed("CreateMutexW"));
-    }
-    struct Release<'a>(&'a Handle);
-    impl Drop for Release<'_> {
-        fn drop(&mut self) {
-            // SAFETY: this thread holds the mutex.
-            unsafe { ReleaseMutex(self.0.0) };
-        }
-    }
-    let _held = Release(&lock);
-    let (mut dacl, mut descriptor, mut new) = (null_mut(), null_mut(), null_mut());
-    // SAFETY: `name` is NUL-terminated; each ACL and descriptor is freed below with LocalFree.
-    let error = unsafe {
-        let mut error = GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor);
-        if error == 0 && allows(dacl, sid, false, TRAVERSE) {
+        if error == 0 && allows(dacl, sid, folder) {
             LocalFree(descriptor);
             return Ok(());
         }
@@ -334,14 +288,13 @@ pub fn worker_folder() -> io::Result<PathBuf> {
 }
 
 const READ: u32 = 0x0012_00A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
-const TRAVERSE: u32 = 0x20; // FILE_TRAVERSE
 const INHERIT: u32 = 3; // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 
-/// Whether `dacl` already grants the requested permissions to the sandbox (its own SID, or ALL APPLICATION PACKAGES).
+/// Whether `dacl` already lets the sandbox read (its own SID, or ALL APPLICATION PACKAGES).
 /// For a readable folder, its ACE must also cover children. Deny entries are not checked: a blocked launch fails closed.
 ///
 /// SAFETY: `dacl` is null or a valid ACL, and `sid` a valid SID.
-unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool, permissions: u32) -> bool {
+unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
     if dacl.is_null() {
         return true; // no DACL: everyone has full access
     }
@@ -362,10 +315,7 @@ unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool, permissions:
             }
             let (flags, mask) = (*ace.add(1) as u32, ace.add(4).cast::<u32>().read_unaligned());
             let who = ace.add(8).cast::<c_void>();
-            mask & permissions == permissions
-                && flags & 8 == 0
-                && (!folder || flags & INHERIT == INHERIT)
-                && (EqualSid(who, sid) != 0 || EqualSid(who, packages) != 0)
+            mask & READ == READ && flags & 8 == 0 && (!folder || flags & INHERIT == INHERIT) && (EqualSid(who, sid) != 0 || EqualSid(who, packages) != 0)
         }
     });
     // SAFETY: allocated by ConvertStringSidToSidW.
@@ -960,7 +910,7 @@ mod tests {
     use std::process::Command;
     use std::time::Instant;
 
-    /// Java's single-file launcher runs tests/probe/Probe.java: each action tries one thing a sample might want, and
+    /// Runs tests/probe/Probe.java: each action tries one thing a sample might want, and
     /// prints what happened. The same action is run uncontained first where that proves the probe could do it.
     fn probe(contained: bool, args: &[&str], memory: usize, cpu: Duration) -> String {
         // Match the production setup: sandbox() grants the AppContainer access to the selected Java runtime and
@@ -968,9 +918,16 @@ mod tests {
         if contained {
             crate::sandbox().expect("these tests need the Java sandbox");
         }
-        let source = probe_source();
+        let classes = probe_classes();
         let java = java();
-        let mut all: Vec<&OsStr> = vec![OsStr::new("-Xmx2g"), OsStr::new("-XX:-UsePerfData"), OsStr::new("-XX:ErrorFile=NUL"), source.as_os_str()];
+        let mut all: Vec<&OsStr> = vec![
+            OsStr::new("-Xmx2g"),
+            OsStr::new("-XX:-UsePerfData"),
+            OsStr::new("-XX:ErrorFile=NUL"),
+            OsStr::new("-cp"),
+            classes.as_os_str(),
+            OsStr::new("Probe"),
+        ];
         all.extend(args.iter().map(OsStr::new));
         if !contained {
             let out = Command::new(&java).args(&all).output().unwrap();
@@ -984,13 +941,16 @@ mod tests {
         out
     }
 
-    /// The probe, copied once into the container's folder, where the contained JVM can read it.
-    fn probe_source() -> &'static Path {
-        static SOURCE: OnceLock<PathBuf> = OnceLock::new();
-        SOURCE.get_or_init(|| {
-            let source = folder().unwrap().join("Probe.java");
-            std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("probe").join("Probe.java"), &source).unwrap();
-            source
+    /// The folder with the probe, compiled once into the container's folder, where the contained JVM can read it. Compiled
+    /// here and not by the JVM under test: that used up the CPU limit before the probe began.
+    fn probe_classes() -> &'static Path {
+        static CLASSES: OnceLock<PathBuf> = OnceLock::new();
+        CLASSES.get_or_init(|| {
+            let classes = folder().unwrap().join("probe");
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("probe").join("Probe.java");
+            let javac = Command::new("javac").args(["--release", "11", "-d"]).arg(&classes).arg(source).output().expect("these tests need javac on PATH");
+            assert!(javac.status.success(), "{}", String::from_utf8_lossy(&javac.stderr));
+            classes
         })
     }
 
@@ -1002,6 +962,8 @@ mod tests {
     }
 
     fn contained(args: &[&str]) -> String {
+        // No more at once than in a real scan: these JVMs run below normal priority, and too many starve each other.
+        let _slot = crate::slot();
         probe(true, args, MEMORY_LIMIT, CPU_LIMIT)
     }
 
@@ -1035,15 +997,15 @@ mod tests {
         std::fs::remove_file(inside).unwrap();
     }
 
-    /// Runs a command line the way the parser worker is started, and waits for it.
-    fn as_worker(line: &str) -> String {
-        let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
-        let mut run = spawn_worker(&cmd, &[OsStr::new("/c"), OsStr::new(line)], 256 << 20, Duration::from_secs(20)).unwrap();
+    /// Runs a program of Windows the way the parser worker is started, and returns its exit code. Started directly, not
+    /// through cmd.exe: the worker has no console, so a program that cmd starts gets a new one, on the user's screen.
+    fn as_worker(program: &str, args: &[&str]) -> u32 {
+        let program = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join(program);
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let mut run = spawn_worker(&program, &args, 256 << 20, Duration::from_secs(20)).unwrap();
         drop(run.stdin.take());
-        let mut out = String::new();
-        run.stdout.take().unwrap().read_to_string(&mut out).unwrap();
-        run.wait().unwrap();
-        out
+        std::io::copy(&mut run.stdout.take().unwrap(), &mut std::io::sink()).unwrap();
+        run.wait().unwrap()
     }
 
     #[test]
@@ -1065,18 +1027,21 @@ mod tests {
         let outside = std::env::temp_dir().join(format!("fangscan-worker-wrote-{id}.txt"));
         let documents = home.join(format!("fangscan-worker-wrote-{id}.txt"));
         for path in [&outside, &documents] {
-            as_worker(&format!("echo x>{}", path.display()));
+            as_worker("cmd.exe", &["/c", &format!("echo x>{}", path.display())]);
             assert!(!path.exists(), "the worker wrote {}", path.display());
         }
         let own = worker_folder().unwrap();
         let inside = own.join("written.txt");
-        as_worker(&format!("echo x>{}", inside.display()));
+        as_worker("cmd.exe", &["/c", &format!("echo x>{}", inside.display())]);
         assert!(inside.exists(), "the test proves nothing: it can't write even in its own folder");
         std::fs::remove_dir_all(own).unwrap();
-        // Nor change the user's registry.
-        as_worker(r"reg add HKCU\Software\fangscan-worker-test /f");
-        let made = Command::new("reg").args(["query", r"HKCU\Software\fangscan-worker-test"]).output().unwrap();
-        assert!(!made.status.success(), "the worker changed the registry");
+        // Nor change the user's registry. A key of this run's own, so one left by anything else proves nothing.
+        let key = format!(r"HKCU\Software\fangscan-worker-test-{id}");
+        assert_eq!(as_worker("reg.exe", &["query", r"HKCU\Environment"]), 0, "the test proves nothing: reg can't run at all");
+        let code = as_worker("reg.exe", &["add", &key, "/f"]);
+        // Deletes the key, which works only if the worker did make it.
+        let made = Command::new("reg").args(["delete", &key, "/f"]).output().unwrap();
+        assert!(code == 1 && !made.status.success(), "the worker changed the registry (reg add ended with {code})");
     }
 
     #[test]
@@ -1118,6 +1083,7 @@ mod tests {
 
     #[test]
     fn the_sandbox_is_stopped_by_its_cpu_limit() {
+        let _slot = crate::slot();
         let start = Instant::now();
         let out = probe(true, &["spin"], MEMORY_LIMIT, Duration::from_secs(3));
         assert!(out.contains("probe started") && start.elapsed() < Duration::from_secs(30), "{out}");
@@ -1134,27 +1100,12 @@ mod tests {
             // SAFETY: as in grant_read.
             unsafe {
                 assert_eq!(GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor), 0);
-                let found = allows(dacl, profile().unwrap().sid, true, READ);
-                LocalFree(descriptor);
-                found
-            }
-        };
-        let traversable = || {
-            let name = wide(dir.as_os_str());
-            let (mut dacl, mut descriptor) = (null_mut(), null_mut());
-            // SAFETY: as in grant_read.
-            unsafe {
-                assert_eq!(GetNamedSecurityInfoW(name.as_ptr(), 1, 4, null_mut(), null_mut(), &mut dacl, null_mut(), &mut descriptor), 0);
-                let sid = profile().unwrap().sid;
-                let found = allows(dacl, sid, false, TRAVERSE) && !allows(dacl, sid, false, READ);
+                let found = allows(dacl, profile().unwrap().sid, true);
                 LocalFree(descriptor);
                 found
             }
         };
         assert!(!seen(), "a new folder in TEMP is not readable by the sandbox");
-        assert!(!traversable(), "a new folder in TEMP is already traversable by the sandbox");
-        grant_traverse(&dir).unwrap();
-        assert!(traversable(), "traversal must not grant directory reads");
         grant_read(&dir).unwrap();
         assert!(seen());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1162,9 +1113,9 @@ mod tests {
 
     #[test]
     fn a_killed_sandbox_keeps_nothing() {
-        let source = probe_source();
         let java = java();
-        let run = spawn(&java, &[OsStr::new("-XX:-UsePerfData"), source.as_os_str(), OsStr::new("spin")], MEMORY_LIMIT, CPU_LIMIT).unwrap();
+        let args = [OsStr::new("-XX:-UsePerfData"), OsStr::new("-cp"), probe_classes().as_os_str(), OsStr::new("Probe"), OsStr::new("spin")];
+        let run = spawn(&java, &args, MEMORY_LIMIT, CPU_LIMIT).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         assert_eq!(run.try_wait().unwrap(), None, "it ended on its own");
         run.kill();

@@ -81,6 +81,8 @@ struct State {
     history: Vec<String>,
     /// What the last finished scan could not fully check, and why: (place, why). Never shown as clean.
     unchecked: Vec<(String, String)>,
+    /// Whether the last scan met kinds of file fangscan has no checks for, such as photos: said, but no reason to alarm.
+    unsupported: bool,
     message: Option<(String, String)>,
     /// Files put back with Undo, and when: for a few seconds they are not new, whatever Windows says.
     returned: HashMap<PathBuf, Instant>,
@@ -367,7 +369,7 @@ impl App {
         let failed = |why: String| {
             let mut s = self.state();
             s.running = None;
-            s.unchecked = vec![(job.title.clone(), why)];
+            (s.unchecked, s.unsupported) = (vec![(job.title.clone(), why)], false);
             s.history.push(format!("{}|0|0|0|1|{}", now(), job.title.replace('|', " ")));
             let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
             self.save(s);
@@ -397,7 +399,7 @@ impl App {
             }
             s.child = Some(child);
         }
-        let (mut hits, mut files, mut unchecked) = (Vec::new(), 0, Vec::new());
+        let (mut hits, mut files, mut unchecked, mut unsupported) = (Vec::new(), 0, Vec::new(), false);
         for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end();
@@ -412,7 +414,11 @@ impl App {
                 (p.found, p.worst) = (p.found + 1, p.worst.max(hit.score));
                 hits.push(hit);
             } else if let Some((at, why)) = line.strip_prefix('?').and_then(|l| l.split_once('|')) {
-                unchecked.push((at.to_string(), why.to_string()));
+                if why.starts_with("unsupported:") {
+                    unsupported = true;
+                } else {
+                    unchecked.push((at.to_string(), why.to_string()));
+                }
             }
         }
         clean();
@@ -428,7 +434,16 @@ impl App {
         // it had not reached are not known to be clean.
         if !stopped && !matches!(code, Some(Some(0 | 1 | 3))) {
             let how = code.flatten().map_or("ended without an exit code".into(), |c| format!("ended with error {c}"));
-            unchecked.push((job.title.clone(), format!("the scanner {how} before finishing; files it had not reached are not known to be clean")));
+            unchecked.push((job.title.clone(), format!("failed: the scanner {how} before finishing; files it had not reached are not known to be clean")));
+        }
+        if !stopped && code == Some(Some(3)) && unchecked.is_empty() && !unsupported {
+            unchecked.push((job.title.clone(), "failed: scanner reported incomplete inspection without an issue record".into()));
+        }
+        if !stopped && code == Some(Some(1)) && hits.is_empty() {
+            unchecked.push((job.title.clone(), "failed: scanner reported a detection but sent no finding record".into()));
+        }
+        if stopped {
+            unchecked.push((job.title.clone(), "not scanned: scan was stopped before all files were reached".into()));
         }
         s.running = None;
         let count = |bad: bool| hits.iter().filter(|h| (h.score >= MALWARE) == bad).map(|h| &h.path).collect::<HashSet<_>>().len();
@@ -444,13 +459,11 @@ impl App {
         s.hits.extend(hits.into_iter().filter(|h| !decided.contains_key(&h.path)));
         s.decided = decided;
         s.hits.sort_by_key(|h| std::cmp::Reverse(h.score));
-        if !stopped {
-            s.history.push(format!("{}|{files}|{bad}|{odd}|{}|{}", now(), unchecked.len(), job.title.replace('|', " ")));
-            s.unchecked = std::mem::take(&mut unchecked);
-            let extra = s.history.len().saturating_sub(HISTORY);
-            s.history.drain(..extra);
-            let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
-        }
+        s.history.push(format!("{}|{files}|{bad}|{odd}|{}|{}", now(), unchecked.len(), job.title.replace('|', " ")));
+        (s.unchecked, s.unsupported) = (unchecked, unsupported);
+        let extra = s.history.len().saturating_sub(HISTORY);
+        s.history.drain(..extra);
+        let _ = fs::write(self.data.join("history.txt"), s.history.join("\n"));
         if let (true, None, Some((at, _))) = (job.new && !stopped, &first, s.unchecked.first()) {
             let (one, n) = (name_of(at), s.unchecked.len());
             let title = if n == 1 { format!("Couldn't fully check {one}") } else { format!("Couldn't fully check {n} new files") };
@@ -708,8 +721,9 @@ impl App {
             .collect();
         let unchecked: Vec<String> = s.unchecked.iter().take(200).map(|(at, why)| format!("[{},{}]", json_str(at), json_str(why))).collect();
         format!(
-            r#"{{"shield":"{shield}","unchecked":[{}],"stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
+            r#"{{"shield":"{shield}","unchecked":[{}],"unsupported":{},"stopped":[{}],"watching":{watching},"folders":[{}],"running":{running},"queued":{},"version":{},"history":[{}],"dropped":{},"settings":{{"watch":{watching},"start":{},"auto-quarantine":{},"zip-depth":{}}}}}"#,
             unchecked.join(","),
+            s.unsupported,
             stopped.join(","),
             folders.join(","),
             s.queued,

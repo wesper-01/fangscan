@@ -230,7 +230,6 @@ public class JsBox {
      */
     static void convert(String converter, String src) throws InterruptedException {
         converting = true;
-        watchdog();
         Thread t = new Thread(null, () -> {
             try (Context cx = factory.enterContext()) {
                 budget = CONVERT_BUDGET; // fangscan's 20 s limit and the job object's memory limit still apply too
@@ -240,13 +239,16 @@ public class JsBox {
                 cx.setClassShutter(className -> false);
                 ScriptableObject g = cx.initSafeStandardObjects();
                 cx.evaluateString(g, converter, "converter", 1, null);
+                // Only now: parsing the converter counts no instructions for seconds on a busy PC, and nothing of the
+                // sample has been read yet. fangscan's 20 s limit covers that part.
+                watchdog();
                 g.put("source", g, src);
                 // Waiting at the top level only works in modules: what is left of it is put in a function and converted again.
                 out.print(Context.toString(cx.evaluateString(g, String.join("\n",
                     "var options = {target: 1, module: 1, downlevelIteration: true, allowJs: true}, old = ts.transpile(source, options);",
                     "/\\bawait\\b/.test(old) ? ts.transpile('(async function () {' + ts.transpile(source, {target: 9, module: 1}) + '\\n})()', options) : old"), "convert", 1, null)));
                 out.flush();
-            } catch (Killed k) {
+            } catch (Throwable e) { // out of budget, or the script crashed the converter
                 System.exit(3); // half a conversion is no use; fangscan sees the failure and keeps the original
             }
         }, "convert", 64 << 20); // deeply nested code needs a deep stack

@@ -8,8 +8,8 @@ import java.util.List;
 import java.util.TreeSet;
 
 /**
- * Tries one thing a hostile sample might want and prints what happened. Run by src/contain.rs's tests with Java's
- * single-file launcher, inside and outside the sandbox's AppContainer and job. It has no SecurityManager: it tests the
+ * Tries one thing a hostile sample might want and prints what happened. Compiled and run by src/contain.rs's
+ * tests, inside and outside the sandbox's AppContainer and job. It has no SecurityManager: it tests the
  * Windows walls alone.
  */
 public class Probe {

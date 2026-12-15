@@ -13,8 +13,11 @@
 //!   answer:  {"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{"path":"...","inside":"...","reasons":[[3,"why","T1027"]],
 //!            "evidence":[],"chain":[["step","line"]],"triggers":[],"indicators":[],"network":[],"touched":[],"unchecked":[]}]}
 //!
-//! What this does NOT do: the worker runs as the user, outside an AppContainer, as it must read the files being scanned.
-//! It contains crashes, hangs and memory exhaustion, not a parser bug that is exploited to run code (docs/THREAT-MODEL.md).
+//! The worker runs with a write-restricted token (contain.rs), checked before it starts: it can read what the user can,
+//! as it must read the files being scanned, but write only where the RESTRICTED, logon or Everyone SIDs are allowed,
+//! such as its own scratch folder. It is not an AppContainer, and it can still read the user's files, use the network
+//! and start processes. It contains crashes, hangs, memory exhaustion and most writes; a parser bug exploited to run
+//! code still gets that much (docs/THREAT-MODEL.md, "Isolation gaps").
 
 use super::*;
 use std::io::{BufRead, BufReader};
@@ -122,7 +125,7 @@ fn answer(request: &Request) -> String {
     if let Some(fault) = fault(&request.path) {
         return fault;
     }
-    let findings: Vec<String> = findings.iter().map(finding).collect();
+    let findings = fitting(&findings, &request.path);
     format!(
         r#"{{"v":{VERSION},"bytes":{},"runs":{},"peak":{},"findings":[{}]}}"#,
         bytes.load(Relaxed),
@@ -170,13 +173,37 @@ fn fault(path: &Path) -> Option<String> {
     }
 }
 
+/// The findings as JSON, worst first, as many as the scanner accepts: it refuses an answer over its limits whole, so a
+/// file that could make one too long would take the findings about it along. What does not fit is said.
+fn fitting(findings: &[Finding], path: &Path) -> Vec<String> {
+    let mut room = MAX_ANSWER - (64 << 10); // the rest of the line, and the note below
+    let mut out = Vec::new();
+    for line in findings.iter().map(finding) {
+        if out.len() + 1 >= MAX_ITEMS || line.len() >= room {
+            break;
+        }
+        room -= line.len() + 1;
+        out.push(line);
+    }
+    if out.len() < findings.len() {
+        let mut f = Finding { path: path.to_path_buf(), ..Finding::default() };
+        f.unchecked.push(format!("only partly checked: {} more findings in it did not fit in the report", findings.len() - out.len()));
+        out.push(finding(&f));
+    }
+    out
+}
+
 fn finding(f: &Finding) -> String {
-    let list = |items: Vec<String>| format!("[{}]", items.join(","));
+    // Names and texts come from the file; far below what the scanner accepts, so one finding always fits.
+    const TEXT: usize = 2 << 10;
+    const ITEMS: usize = 100;
+    let json_str = |s: &str| super::json_str(&s[..s.floor_char_boundary(TEXT)]);
+    let list = |items: Vec<String>| format!("[{}]", items.into_iter().take(ITEMS).collect::<Vec<_>>().join(","));
     let texts = |items: &[String]| list(items.iter().map(|s| json_str(s)).collect());
     let labels = |items: &[&str]| list(items.iter().map(|s| json_str(s)).collect());
     format!(
         r#"{{"path":{},"inside":{},"reasons":{},"evidence":{},"chain":{},"triggers":{},"indicators":{},"network":{},"touched":{},"unchecked":{}}}"#,
-        json_str(&f.path.display().to_string()),
+        super::json_str(&f.path.display().to_string()), // whole: the scanner compares it
         json_str(&f.inside),
         list(f.reasons.iter().map(|(w, why, t)| format!("[{w},{},{}]", json_str(why), json_str(t))).collect()),
         texts(&f.evidence),
@@ -591,6 +618,23 @@ mod tests {
             assert!(Answer::read(&bad, &path).is_err(), "accepted: {}", bad.chars().take(200).collect::<String>());
         }
         assert!(Answer::read(&wrap(&format!(r#"{{"path":{shown}}}"#)), &path).is_ok());
+    }
+
+    #[test]
+    fn an_answer_always_fits_what_the_scanner_accepts() {
+        let path = env::temp_dir().join("asked.zip");
+        // The worst a file can ask for: every text long and made of characters that take six each in JSON.
+        let long = || vec!["\u{1}".repeat(MAX_TEXT * 2); 300];
+        let mut findings: Vec<Finding> = (0..MAX_ITEMS + 100)
+            .map(|_| Finding { path: path.clone(), inside: "\u{e9}".repeat(MAX_TEXT), unchecked: vec!["x".into()], ..Finding::default() })
+            .collect();
+        findings[0] = Finding { path: path.clone(), evidence: long(), indicators: long(), network: long(), unchecked: long(), ..Finding::default() };
+        findings[0].add(5, "bad", "");
+        let line = format!(r#"{{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{}]}}"#, fitting(&findings, &path).join(","));
+        assert!(line.len() < MAX_ANSWER, "{}", line.len());
+        let back = Answer::read(&line, &path).unwrap().findings;
+        assert_eq!(back[0].score, 5);
+        assert!(back.last().unwrap().unchecked[0].contains("did not fit"));
     }
 
     #[test]
