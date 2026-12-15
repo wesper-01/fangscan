@@ -46,7 +46,7 @@ What the two sandboxes still allow. Each was checked against the code; none is h
 3. ~~Parsers run in-process.~~ Archive, PDF and Office parsers now run in the worker. Gaps 1 to 7 remain.
 4. **Fuzzing is short.** Coverage-guided fuzz targets exist and run in CI for 2 minutes each; they have never run longer, and PE, PDF and Office have no target yet (see [TESTING.md](TESTING.md)).
 5. **Binaries are not code-signed.**
-6. **No licence** (see [LICENSING.md](LICENSING.md)).
+6. ~~No licence.~~ MIT. Notices for the parts by others still have open points, see [LICENSING.md](LICENSING.md).
 7. **The PowerShell shield** is experimental. Reviewed in 0.4.0 (below); left out of the default package.
 
 ## The PowerShell shield (experimental)

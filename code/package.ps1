@@ -38,6 +38,7 @@ Copy-Item "$target\release\fangscan.exe" "$app\scanner\"
 if ($WithShield) { Copy-Item "$target\release\fangscan_shield.dll" "$app\scanner\shield.dll" } # used only once the user turns it on
 Copy-Item "$target\release\fangscan-app.exe" "$app\Fangscan.exe"
 Copy-Item "$root\..\docs\GUIDE.md" "$app\README.md" # the user guide; the repository's README is for GitHub
+Copy-Item "$root\..\LICENSE" "$app\LICENSE.txt"
 Copy-Item "$root\THIRD-PARTY-NOTICES.txt" $app
 Remove-Item -Recurse -Force "$dist\stage"
 
@@ -84,12 +85,11 @@ Remove-Item "$dist\packed"
 Compress-Archive -Path $app -DestinationPath "$dist\Fangscan-$version.zip"
 "Built $dist\Fangscan-$version.zip ($([math]::Round((Get-Item "$dist\Fangscan-$version.zip").Length / 1MB, 1)) MB)"
 
-# The website, ready to upload: the page with this version's numbers, next to the installer.
+# The website, ready to upload. It offers no download until a version has been tested on a clean PC.
 New-Item -ItemType Directory "$dist\site" | Out-Null
-Copy-Item "$root\site\*", "$root\THIRD-PARTY-NOTICES.txt", $setup "$dist\site\"
+Copy-Item "$root\site\*", "$root\THIRD-PARTY-NOTICES.txt" "$dist\site\"
 foreach ($file in Get-Item "$dist\site\*.html") {
     $page = [IO.File]::ReadAllText($file.FullName).Replace('{{VERSION}}', $version)
-    $page = $page.Replace('{{SIZE}}', [string] [math]::Round((Get-Item $setup).Length / 1MB)).Replace('{{SHA256}}', (Get-FileHash $setup -Algorithm SHA256).Hash)
     [IO.File]::WriteAllText($file.FullName, $page)
 }
 "Built $dist\site"

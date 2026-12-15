@@ -1,5 +1,16 @@
 <picture><img src="docs/images/cover.svg" width="100%" alt="fangscan. Is this download safe? The words stand in an open mouth with fangs."></picture>
 
+<p align="center">
+<a href="https://github.com/wesper-01/fangscan/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/wesper-01/fangscan/ci.yml?branch=main&style=flat-square&labelColor=121715&label=tests" alt="Result of the latest tests"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-14e07e?style=flat-square&labelColor=121715" alt="licence: MIT"></a>
+<a href="docs/GUIDE.md"><img src="https://img.shields.io/badge/Windows-64--bit-14e07e?style=flat-square&labelColor=121715" alt="Windows: 64-bit"></a>
+<a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/scanner-Rust%2C%20no%20crates-14e07e?style=flat-square&labelColor=121715" alt="scanner: Rust, no crates"></a>
+</p>
+
+<p align="center">
+<a href="https://wesper-01.github.io/get-fangscan/">Website</a> &nbsp;|&nbsp; <a href="docs/GUIDE.md">Guide</a> &nbsp;|&nbsp; <a href="docs/INSIDE.md">How it works</a> &nbsp;|&nbsp; <a href="code/README.md">Build it</a> &nbsp;|&nbsp; <a href="https://github.com/wesper-01/fangscan/issues/new/choose">Report a problem</a>
+</p>
+
 fangscan watches your Downloads and Desktop on Windows, checks every new file, and tells you in plain words what it found and what to do.
 
 ![The fangscan window. A solid red block says 1 file needs you, next to a meter that points at Danger. Below it, install.js is marked as dangerous.](docs/images/overview.png)
@@ -70,7 +81,7 @@ It can quarantine dangerous files by itself if you turn that on. All size limits
 <details>
 <summary><b>Install it and try it</b></summary>
 
-There's no public download yet, so [build the installer](code/README.md) first. Run it and click **Install and open**. It needs no administrator rights. Windows will warn you that it doesn't know the maker, because the app isn't code-signed.
+There's no installer to download right now: 0.4.0 still has to be tested on a clean PC. Until then, [build it yourself](code/README.md). Run it and click **Install and open**. It needs no administrator rights. Windows will warn you that it doesn't know the maker, because the app isn't code-signed.
 
 ![The setup window, before and during the installation. The two fangs of the logo fill with green from the tips up as the work gets done.](docs/images/setup.png)
 
@@ -104,7 +115,7 @@ For scripts of your own, the exit code is the answer:
 <details>
 <summary><b>Licence</b></summary>
 
-There is none yet, so fangscan is not open source and the code may not be reused. [Licensing](docs/LICENSING.md) lists what is still open. The parts by others are named in [THIRD-PARTY-NOTICES.txt](code/THIRD-PARTY-NOTICES.txt).
+fangscan is open source under the [MIT licence](LICENSE): use it, change it, share it. The parts by others keep their own licences, named in [THIRD-PARTY-NOTICES.txt](code/THIRD-PARTY-NOTICES.txt). [Licensing](docs/LICENSING.md) has the details.
 
 </details>
 

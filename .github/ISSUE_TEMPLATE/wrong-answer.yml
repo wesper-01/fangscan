@@ -1,0 +1,37 @@
+name: A wrong answer about a file
+description: A harmless file was flagged, or a trick was missed
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach real malware or private files.** Everything here is public.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - A harmless file was flagged
+        - A trick was missed
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: What kind of file is it, and where is it from?
+      description: Describe it, or link its official page. Do not link malware.
+    validations:
+      required: true
+  - type: textarea
+    id: reasons
+    attributes:
+      label: What did fangscan say?
+      description: Copy the reasons it gave.
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: A harmless example
+      description: If you can, a few lines that copy the trick but do no damage. Point any address at 203.0.113.7.
+    validations:
+      required: false

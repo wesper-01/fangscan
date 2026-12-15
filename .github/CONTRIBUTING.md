@@ -1,6 +1,8 @@
 # Contributing
 
-Thank you for wanting to help. Note that the project has **no licence yet** ([docs/LICENSING.md](../docs/LICENSING.md)), so contributions can't be accepted under clear terms until one is chosen. Issues and discussion are welcome meanwhile.
+Thank you for wanting to help. fangscan is under the [MIT licence](../LICENSE), and what you contribute is shared under the same licence.
+
+Found a bug, a false alarm or a file it should have caught? Open an issue. For a bigger change, open one first, so we can agree on it before you write it.
 
 ## Ground rules
 

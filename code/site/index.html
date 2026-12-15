@@ -11,14 +11,14 @@
 <body>
 <header class="wide">
   <a class="brand" href="#top"><svg width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><path d="M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z" fill="currentColor"/></svg>fangscan</a>
-  <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#second">With VirusTotal</a><a href="#limits">What it misses</a><a href="#install">Install</a></nav>
+  <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#second">With VirusTotal</a><a href="#limits">What it misses</a><a href="#install">Get it</a></nav>
 </header>
 <main id="top">
   <div class="hero wide">
     <h1>Is this download safe?</h1>
     <div class="below">
       <p class="lead">fangscan checks mods, tools and everything else you download, as soon as it arrives. Run it alongside VirusTotal as your second check. If something is wrong, it says so in plain words and tells you what to do.</p>
-      <div><a class="get" href="Fangscan-Setup-{{VERSION}}.exe" download>Download for Windows</a><p class="mute">Test version {{VERSION}}, {{SIZE}} MB, free</p></div>
+      <div><a class="get" href="https://github.com/wesper-01/fangscan">See the code on GitHub</a><p class="mute">Free and open source. The next installer is being tested.</p></div>
     </div>
     <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1540"><img src="app.png" width="2360" height="1880" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at All clear. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
   </div>
@@ -67,24 +67,17 @@
 
   <section id="install" class="wide install">
     <div>
-      <h2>Install it</h2>
-      <ol>
-        <li><b>Download and open the installer.</b> Click Install and open. It needs no administrator rights.</li>
-        <li><b>Windows will probably warn you.</b> fangscan isn't signed yet, so Windows doesn't know who made it. To continue, click More info, then Run anyway. If you'd rather wait for a signed version, that's a sensible choice.</li>
-        <li><b>That's it.</b> fangscan sits in the taskbar and checks new files in Downloads and on your desktop. To remove it, go to Windows Settings, then Apps.</li>
-      </ol>
-      <p style="margin-top: 36px"><a class="get" href="Fangscan-Setup-{{VERSION}}.exe" download>Download for Windows</a></p>
-      <p class="mute" style="margin-top: 12px">For 64-bit Windows 10 and 11. Tested on Windows 11. By installing it you accept the <a href="terms.html">terms</a>.</p>
+      <h2>No download right now</h2>
+      <p class="soft" style="margin-top: 32px">Version 0.3.0 was taken down, because the next version has better protection around the sandbox. It comes out after it has been tested on a clean PC, and the download will be on this page.</p>
+      <p class="soft" style="margin-top: 18px">If you installed 0.3.0, it keeps working. You can remove it under Windows Settings, then Apps.</p>
     </div>
     <aside>
-      <h3>Make sure you got the real one</h3>
-      <p class="soft">Run this in PowerShell, in the folder you downloaded it to:</p>
-      <code>Get-FileHash Fangscan-Setup-{{VERSION}}.exe</code>
-      <p class="soft" style="margin-top: 18px">It should show exactly this:</p>
-      <code>{{SHA256}}</code>
+      <h3>Don't want to wait?</h3>
+      <p class="soft">All of the code is on GitHub under the MIT licence. You can read it, and build the installer yourself on 64-bit Windows with Rust and JDK 17.</p>
+      <p><a href="https://github.com/wesper-01/fangscan/blob/main/code/README.md">How to build it</a></p>
     </aside>
   </section>
 </main>
-<footer><div class="wide mute"><span>fangscan {{VERSION}}, test version</span><nav aria-label="More"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/wesper-01/get-fangscan/issues">Contact</a><a href="THIRD-PARTY-NOTICES.txt">Licenses</a></nav></div></footer>
+<footer><div class="wide mute"><span>fangscan {{VERSION}}, test version</span><nav aria-label="More"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/wesper-01/fangscan/issues">Contact</a><a href="THIRD-PARTY-NOTICES.txt">Licenses</a></nav></div></footer>
 </body>
 </html>

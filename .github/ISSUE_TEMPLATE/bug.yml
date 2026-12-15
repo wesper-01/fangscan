@@ -1,0 +1,36 @@
+name: Something doesn't work
+description: The app, the scanner or the installer does the wrong thing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never attach real malware or private files.** Everything here is public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: fangscan version
+      description: Windows Settings, then Apps shows it. If you built it yourself, say which commit.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: For example Windows 11 25H2.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or screenshot
+      description: Leave out names and folders you want to keep private.
+    validations:
+      required: false

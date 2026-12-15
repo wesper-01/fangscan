@@ -2,7 +2,7 @@ fangscan bundles these third-party components, unmodified:
 
 Mozilla Rhino 1.9.3 (app\rhino.jar)
   License: Mozilla Public License 2.0, https://www.mozilla.org/MPL/2.0/
-  Source code: https://github.com/mozilla/rhino
+  Source code: https://github.com/mozilla/rhino/releases/tag/Rhino1_9_3_Release
 
 Eclipse Temurin OpenJDK runtime (runtime\)
   License: GNU General Public License v2 with the Classpath Exception
