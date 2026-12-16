@@ -194,6 +194,8 @@ public class JsBox {
     static final Deque<Function> methods = new ArrayDeque<>();
     /** Pretend objects the script turned into text, to know that text again: see JSON.parse. */
     static final Set<String> spoken = new HashSet<>();
+    /** Whether the script ran code that was made up here: see running. */
+    static boolean unseen;
     /** Whether the last thing asked about was a folder. Every other one is, so a walk through folders sees both and ends. */
     static boolean folder;
     static final ContextFactory factory = new ContextFactory() {
@@ -377,7 +379,7 @@ public class JsBox {
         callbacks.clear();
         methods.clear();
         spoken.clear();
-        folder = false;
+        folder = unseen = false;
         storage.clear();
         started = System.currentTimeMillis();
         try (Context cx = factory.enterContext()) {
@@ -474,6 +476,7 @@ public class JsBox {
         // Payloads hide behind eval, Function and atob: log the decoded code, then run it.
         // shortcut: our eval always runs in the global scope, so code using a caller's locals errors out; fine for droppers.
         g.defineProperty("eval", new LambdaFunction(g, "eval", 1, (c, s, t, a) -> {
+            running(a);
             if (a.length == 0 || !(a[0] instanceof CharSequence)) return a.length == 0 ? Undefined.instance : a[0];
             log("eval: " + a[0]);
             return exec(c, c.compileString(a[0].toString(), "eval", 1, null));
@@ -505,6 +508,7 @@ public class JsBox {
             @Override public Object call(Context c, Scriptable s, Scriptable t, Object[] a) { return construct(c, s, a); }
             @Override public Scriptable construct(Context c, Scriptable s, Object[] a) {
                 log("new Function: " + fmt(a));
+                running(a);
                 return realFunction.construct(c, s, a);
             }
         });
@@ -546,7 +550,7 @@ public class JsBox {
         }
     }
 
-    /** Remembered, so the trace shows what is really being sent instead of its encoded form. */
+    /** Remembered, so the trace can tell what is really being sent in its encoded form. */
     static String remember(String result, String in) {
         if (encoded.size() < 50 && result.length() >= 8) encoded.add(new String[] {result, cut(in)});
         return result;
@@ -571,14 +575,19 @@ public class JsBox {
         boolean hex = encoding.equals("hex");
         if (!hex && !encoding.startsWith("base64")) return text.getBytes(charset(encoding));
         if (spoken.stream().anyMatch(text::contains)) return null;
-        try {
-            if (!hex) return Base64.getMimeDecoder().decode(text.replace('-', '+').replace('_', '/'));
+        // As Node reads them: hex up to the first pair that is none, base64 up to the first "=" and past anything strange.
+        if (hex) {
             byte[] data = new byte[text.length() / 2];
-            for (int i = 0; i < data.length; i++) data[i] = (byte) Integer.parseInt(text.substring(2 * i, 2 * i + 2), 16);
+            for (int i = 0; i < data.length; i++) {
+                int high = Character.digit(text.charAt(2 * i), 16), low = Character.digit(text.charAt(2 * i + 1), 16);
+                if (high < 0 || low < 0) return Arrays.copyOf(data, i);
+                data[i] = (byte) (high << 4 | low);
+            }
             return data;
-        } catch (IllegalArgumentException e) {
-            return null;
         }
+        int end = text.indexOf('=');
+        text = (end < 0 ? text : text.substring(0, end)).replace('-', '+').replace('_', '/').replaceAll("[^A-Za-z0-9+/]", "");
+        return Base64.getDecoder().decode(text.length() % 4 == 1 ? text.substring(0, text.length() - 1) : text);
     }
 
     static String text(byte[] data, String encoding) {
@@ -647,6 +656,13 @@ public class JsBox {
         return view;
     }
 
+    /** Code out of a download, a file or a packing unknown here is made up, so what the real code does stays unknown. */
+    static void running(Object... code) {
+        if (unseen) return;
+        for (Object c : code) unseen |= c instanceof Spy || c instanceof CharSequence && spoken.stream().anyMatch(c.toString()::contains);
+        if (unseen) out.println("unseen: code that only the sandbox made up");
+    }
+
     /** Puts `wrapper` in place of a built-in constructor, and in its prototype, so the original is out of reach. */
     static void replace(ScriptableObject g, String name, ScriptableObject prototype, BaseFunction wrapper) {
         wrapper.setImmunePrototypeProperty(prototype);
@@ -670,10 +686,13 @@ public class JsBox {
      * away (a long line keeps the text around every match); anything else stops after MAX_NOISE lines.
      */
     static void log(String s) {
-        for (String[] e : encoded) if (s.contains(e[0])) s = s.replace(e[0], "btoa(" + e[1] + ")");
         s = oneLine(s);
+        // Told behind the line, never in place of its text: a script could make the words of a rule vanish that way.
+        StringBuilder plain = new StringBuilder();
+        for (String[] e : encoded) if (s.contains(e[0])) plain.append(" [btoa(").append(oneLine(e[1])).append(")]");
+        StringBuilder shown = new StringBuilder(cut(s)).append(cut(plain.toString()));
+        s += plain;
         String low = lower(s);
-        StringBuilder shown = new StringBuilder(cut(s));
         boolean signal = false;
         for (int i = 0; i < patterns.length; i++) {
             int at = low.indexOf(patterns[i]);
@@ -743,7 +762,8 @@ public class JsBox {
             if (v instanceof Function) (exported ? methods : callbacks).add(exported && v instanceof BaseFunction ? method((BaseFunction) v, null, true) : (Function) v);
             // A class is handed over for its methods. Getters are never run: a script could notice.
             Object owner = v instanceof BaseFunction ? ((BaseFunction) v).get("prototype", (BaseFunction) v) : v;
-            if (!(owner instanceof NativeObject)) continue;
+            // Nor is the global object handed over for its methods: eval is one of them.
+            if (!(owner instanceof NativeObject) || owner == ScriptableObject.getTopLevelScope((Scriptable) owner)) continue;
             NativeObject o = (NativeObject) owner;
             for (Object id : o.getAllIds()) {
                 if (!(id instanceof String) || id.equals("constructor") || !Undefined.isUndefined(o.getGetterOrSetter((String) id, 0, o, false))) continue;
@@ -839,7 +859,8 @@ public class JsBox {
             return own != NOT_FOUND ? own : new Spy(getParentScope(), path + "[" + index + "]", "");
         }
 
-        @Override public boolean has(String key, Scriptable start) { return true; }
+        /** Everything but the iterator Rhino's old for-in asks for: a pretend one never ends. */
+        @Override public boolean has(String key, Scriptable start) { return !key.equals("__iterator__"); }
 
         @Override public int getLength() { return 1; }
 
@@ -898,6 +919,7 @@ public class JsBox {
             if ((method.equals("settimeout") || method.equals("setinterval")) && first instanceof CharSequence) {
                 String code = first.toString(); // setTimeout("code", 10) is another eval
                 log("eval: " + code);
+                running(code);
                 Scriptable g = getTopLevelScope(this);
                 callbacks.add(new LambdaFunction(g, "", 0, (c2, s2, t2, a2) -> exec(c2, c2.compileString(code, "timer", 1, null))));
             }

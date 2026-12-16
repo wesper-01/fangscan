@@ -62,7 +62,7 @@ java -Xmx256m -Xss4m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -
 
 ### Trace protocol
 
-JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every line a script can influence starts with a fixed prefix chosen by JsBox, newlines in script values are removed, and lines are cut to a fixed length, so a script can't forge a line of another kind.
+JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every line a script can influence starts with a fixed prefix chosen by JsBox, newlines in script values are removed, and lines are cut to a fixed length, so a script can't forge a line of another kind. Text the script encoded itself is told behind the line as `[btoa(<text>)]`; the line keeps its own words.
 
 | Prefix | Written when |
 |---|---|
@@ -77,12 +77,13 @@ JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every l
 | `long-sleep: ` / `timer: ` | a wait of 30 s or more, skipped |
 | `error: ` | the script threw |
 | `stopped: ` | the script's own code ended with that error, so the rest of it never ran (reported as not fully checked) |
+| `unseen: ` | the script ran code that only the sandbox made up, such as an answer from the network or a packing it can't undo (reported as not fully checked) |
 | `blocked: Java access (<name>)` | the script reached for a hidden Java global |
 | `blocked: security-manager refused <what>` | the SecurityManager stopped something: the script got past Rhino's lockdown |
 | `unreadable: ` | the file could not be parsed as JavaScript |
 | `unavailable: ` | JsBox refused to run (no SecurityManager) |
 | `exit: ` | the script called `WScript.Quit` or similar |
-| `killed: ` | the run was stopped: instruction budget, stall, or (written by Rust) `killed: sandbox timed out` |
+| `killed: ` | the run was stopped: instruction budget, memory, stall, or (written by Rust) `killed: sandbox timed out` or `killed: sandbox stopped early` (always reported as not fully checked) |
 
 ## Statuses
 
