@@ -12,6 +12,7 @@ Open a folder: [`app/`](app) [`src/`](src) [`jsbox/`](jsbox) [`shield/`](shield)
 
 ```powershell
 cd code
+rustup override set stable-x86_64-pc-windows-gnu    # the Rust that fangscan is built and tested with
 .\package.ps1    # makes the installer and the ZIP in dist
 cargo test       # runs the tests
 ```
