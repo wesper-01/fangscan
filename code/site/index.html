@@ -7,6 +7,7 @@
 <meta name="description" content="fangscan checks mods, tools and other downloads on your Windows PC and tells you in plain words what it found.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='4' fill='%230a0d0c'/%3E%3Cpath d='M2 4h22c0 3-2 4-4 5l-3 13c-1-6-2-10-4-10s-3 4-4 10L6 9C4 8 2 7 2 4Z' fill='%2314e07e'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
 </head>
 <body>
 <header class="wide">
@@ -14,38 +15,85 @@
   <nav aria-label="Main"><a href="#checks">What it checks</a><a href="#second">With VirusTotal</a><a href="#limits">What it misses</a><a href="#install">Get it</a></nav>
 </header>
 <main id="top">
-  <div class="hero wide">
-    <h1>Is this download safe?</h1>
-    <div class="below">
-      <p class="lead">fangscan checks mods, tools and everything else you download, as soon as it arrives. Run it alongside VirusTotal as your second check. If something is wrong, it says so in plain words and tells you what to do.</p>
-      <div><a class="get" href="https://github.com/wesper-01/fangscan">See the code on GitHub</a><p class="mute">Free and open source. The next installer is being tested.</p></div>
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true"><defs>
+    <linearGradient id="bone" gradientUnits="userSpaceOnUse" x1="0" y1="-30" x2="0" y2="92"><stop offset="0" stop-color="#121715"/><stop offset=".5" stop-color="#3d4a44"/><stop offset="1" stop-color="#eef4f1"/></linearGradient>
+    <path id="jaw" d="M-2000 -2000H2360V2H360C330 4 312 8 300 14L276 96C268 52 256 26 240 18C220 12 200 18 190 30C186 35 174 35 170 30C160 18 140 12 120 18C104 26 92 52 84 96L60 14C48 8 30 4 0 2H-2000Z"/>
+  </defs></svg>
+
+  <div class="mouth" id="mouth">
+    <svg class="jaw up" viewBox="0 0 360 96" aria-hidden="true"><use href="#jaw"/></svg>
+    <svg class="jaw down" viewBox="0 0 360 96" aria-hidden="true"><use href="#jaw"/></svg>
+    <div class="inside" id="ask">
+      <h1>Is this download safe?</h1>
+      <p class="lead">fangscan checks what you download on Windows, as soon as it arrives.<span class="try"> Feed it a file to see what it says.</span></p>
+      <div class="feed try">
+        <button type="button" data-says="says-danger">better-minimap-mod.zip</button>
+        <button type="button" data-says="says-clear">bigger-backpack-mod.zip</button>
+        <button type="button" data-says="says-unsure">holiday.zip</button>
+      </div>
     </div>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1540"><img src="app.png" width="2360" height="1880" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at All clear. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
+    <article class="inside says" id="says-danger" data-color="red" hidden>
+      <p class="label"><svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5 0h6l5 5v6l-5 5H5l-5-5V5zM7 3v6h2V3zM7 11v2h2v-2z" fill="currentColor"/></svg>Dangerous</p>
+      <h2 tabindex="-1">install.js</h2>
+      <p>A script inside better-minimap-mod.zip. It acts harmless when it thinks it's being checked, and it runs commands on your PC.</p>
+      <p><b>What to do:</b> don't unpack the ZIP.</p>
+      <button type="button" class="again">Feed it another</button>
+    </article>
+    <article class="inside says" id="says-clear" data-color="green" hidden>
+      <p class="label">bigger-backpack-mod.zip</p>
+      <h2 tabindex="-1">Nothing dangerous found</h2>
+      <p>No scanner catches everything, so still be careful with files you didn't expect, and keep Microsoft Defender on.</p>
+      <button type="button" class="again">Feed it another</button>
+    </article>
+    <article class="inside says" id="says-unsure" data-color="white" hidden>
+      <p class="label">holiday.zip</p>
+      <h2 tabindex="-1">It can't say</h2>
+      <p>The ZIP was locked with 1234, so fangscan got in. But beach.jpg is a picture, and it has no checks for pictures. It tells you that instead of calling it clean.</p>
+      <button type="button" class="again">Feed it another</button>
+    </article>
   </div>
 
-  <section id="checks" class="wide dig">
-    <div>
-      <h2>It opens the boxes inside the box</h2>
-      <p class="soft">Bad files are often packed into an archive, inside another archive, behind a password. fangscan opens ZIP, RAR, 7z, ISO, CAB and virtual disks up to three deep. If one is locked, it tries passwords that malware often uses, and words it finds in the name and in text files next to it.</p>
-      <p class="soft">It also reads Office documents, PDFs, scripts and programs without opening them the way you would, so checking one doesn't set it off. Where content is hidden or lightly encrypted, like text scrambled with a key or packed with gzip, it decodes it when the key is in the file. It can't break real encryption whose key it doesn't have: nobody can.</p>
+  <section class="wide meet">
+    <p class="mute try">These are real results from fangscan {{VERSION}}. All three files are harmless samples, and nothing is scanned on this page.</p>
+    <div class="below">
+      <p class="lead">Mods, tools, scripts, documents: fangscan looks at them in your Downloads folder and tells you in plain words what it found, and what to do.</p>
+      <div><a class="get" href="https://github.com/wesper-01/fangscan">See the code on GitHub</a><p class="mute">Free and open source. The next installer is being tested.</p></div>
     </div>
-    <div class="nest" role="img" aria-label="Example: a locked archive named mega-pack pass 9021.zip holds extras.iso, which holds preview.jpg.exe, a program named like a picture">mega-pack pass 9021.zip<small>Locked. The password is in its name.</small>
-      <div class="nest">extras.iso<small>A disc image</small>
-        <div class="nest"><span class="bad">preview.jpg.exe<small>A program that pretends to be a picture</small></span></div>
+    <figure class="shot grow"><picture><source media="(max-width: 560px)" srcset="app-small.png" width="860" height="1540"><img src="app.png" width="2360" height="1880" alt="The fangscan window: a solid green block says Nothing needs you, with a meter pointing at All clear. Below it, a place to drop files."></picture><figcaption class="mute">The real app when all is well. The block at the top turns red when a file is dangerous.</figcaption></figure>
+  </section>
+
+  <section id="checks" class="dig">
+    <div class="stage wide">
+      <div class="steps">
+        <h2>It opens the boxes inside the box</h2>
+        <div class="step"><h3>The first one is locked</h3><p class="soft">The password is in its name, so fangscan finds it. It also tries passwords that malware often uses, and words in text files next to it. If none of them fits, it says so.</p></div>
+        <div class="step"><h3>Inside is another one</h3><p class="soft">ZIP, RAR, 7z, ISO, CAB and virtual disks are opened up to three deep.</p></div>
+        <div class="step"><h3>And there's the problem</h3><p class="soft">A program that calls itself a picture. fangscan reads programs, documents and most scripts without running them, so checking one doesn't set it off.</p></div>
+      </div>
+      <div class="zoom" role="img" aria-label="Example: a locked archive named mega-pack pass 9021.zip holds extras.iso, which holds preview.jpg.exe, a program named like a picture">
+        <div class="box">mega-pack pass 9021.zip<small>Locked</small></div>
+        <div class="box">extras.iso<small>A disc image</small></div>
+        <div class="box bad">preview.jpg.exe<small>A program, not a picture</small></div>
       </div>
     </div>
   </section>
 
   <section class="wide actor">
     <h2>Some malware behaves while it's being watched</h2>
-    <p class="soft">So fangscan runs suspicious JavaScript in a sealed sandbox several times: on a computer that looks like a test lab, and on one that looks like yours. A script that only misbehaves on the second one has given itself away. The sandbox holds no real files and has no internet.</p>
-    <figure class="shot"><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="3520"><img src="file.png" width="2360" height="2580" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture><figcaption class="mute">What you see for a dangerous file, here a fake game mod made for this picture: what to do, and why.</figcaption></figure>
+    <p class="soft">So fangscan runs suspicious JavaScript in a sealed sandbox with no real files and no internet, several times: on a computer that looks like a test lab, and on one that looks like yours.</p>
+    <button type="button" role="switch" aria-checked="true" class="eye" id="eye" hidden><svg width="52" height="32" viewBox="0 0 52 32" aria-hidden="true"><path class="lid" d="M2 16C12 2 40 2 50 16C40 30 12 30 2 16Z" fill="none" stroke="currentColor" stroke-width="3"/><circle class="lid" cx="26" cy="16" r="6" fill="currentColor"/></svg><span>Watch the script</span><i></i></button>
+    <div class="pair" id="pair">
+      <div class="pc"><h3>It thinks it's in a test lab</h3><ol><li>Looks for VirtualBox <b>Found</b></li><li>Asks how big the disk is <b>40 GB</b></li><li>Does nothing bad</li></ol></div>
+      <div class="pc real"><h3>It thinks it's on your PC</h3><ol><li>Looks for VirtualBox <b>Not there</b></li><li>Asks how big the disk is <b>953 GB</b></li><li>Starts PowerShell in a hidden window</li></ol></div>
+    </div>
+    <p class="soft">This is install.js, the fake mod from the top of this page. A script that only misbehaves when nobody is looking has given itself away.</p>
+    <figure class="shot pan"><div><picture><source media="(max-width: 560px)" srcset="file-small.png" width="860" height="3520"><img src="file.png" width="2360" height="2580" loading="lazy" alt="The page of a dangerous file. Left: four steps for what to do. Right: the reasons, and how the script behaves when it feels watched compared to a real PC."></picture></div><figcaption class="mute">The same file in the app: what to do, and why.</figcaption></figure>
   </section>
 
   <section id="second" class="wide second">
     <h2>Made to be your second check</h2>
-    <div><p class="soft">Upload a file to <a href="https://www.virustotal.com" target="_blank" rel="noopener noreferrer">VirusTotal</a> first. It's free, and it compares the file against dozens of antivirus engines, which mostly look for malware they already know. fangscan looks from a different angle: it runs risky scripts in a sandbox to watch what they actually do, and decodes content that's been hidden. Running both is better than either alone.</p>
-    <p class="soft">When fangscan flags something, you can look it up on VirusTotal in one click, straight from the app. Only the file's fingerprint is sent, and only when you click.</p></div>
+    <p class="lit"><span>Upload a file to <a href="https://www.virustotal.com" target="_blank" rel="noopener noreferrer">VirusTotal</a> first. Dozens of antivirus engines look for malware they already know. Then let fangscan look from a different angle: what a script does, and what a file hides.</span></p>
+    <p class="soft">VirusTotal is free, and running both is better than either alone. When fangscan flags something, you can look it up there in one click, straight from the app. Only the file's fingerprint is sent, and only when you click.</p>
   </section>
 
   <section id="limits" class="limits">
@@ -55,12 +103,13 @@
         <div><dt>It doesn't replace your antivirus</dt><dd>Keep Microsoft Defender on. fangscan is a second opinion next to it.</dd></div>
         <div><dt>It can be wrong</dt><dd>It looks for suspicious behaviour instead of keeping a list of known viruses. It can miss malware, and it can warn about a harmless tool. That's why it shows its reasons and lets you decide.</dd></div>
         <div><dt>Programs are read, not run</dt><dd>An .exe that hides its insides well can get past it. Only JavaScript runs in the sandbox.</dd></div>
+        <div><dt>It can't break real encryption</dt><dd>If the key isn't in the file or the password nearby, fangscan can't look inside. Then it says so.</dd></div>
         <div><dt>It hasn't been tested on real malware yet</dt><dd>So far it has only faced harmless files that copy the tricks of real ones. That makes this a test version.</dd></div>
       </dl>
     </div>
   </section>
 
-  <section class="quiet"><div class="wide">
+  <section class="quiet"><svg class="jaw up" viewBox="0 0 360 96" aria-hidden="true"><use href="#jaw"/></svg><svg class="jaw down" viewBox="0 0 360 96" aria-hidden="true"><use href="#jaw"/></svg><div class="wide">
     <h2>Your files stay on your PC</h2>
     <p>No account, no ads and no uploads. fangscan never goes online, not even to look for updates. New versions appear on this page. The <a href="privacy.html">privacy policy</a> lists everything it keeps.</p>
   </div></section>

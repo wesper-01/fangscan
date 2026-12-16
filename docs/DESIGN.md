@@ -23,10 +23,19 @@ The main screen has one job: is there something I need to deal with? The block a
 
 ## The website
 
-The same look, for people who download mods and tools and don't know fangscan yet. One job: say what it does, what it misses, and hand over the installer.
-**Dial:** ENERGY 3 / RHYTHM 2 / MOTION 1. Nothing moves, so nothing distracts from the pictures of the real app. One full field of green, for the promise that matters most: files stay on the PC.
+The same look, for people who download mods and tools and don't know fangscan yet. One job: say what it does, what it misses, and hand over the installer once there is one.
+**Dial:** ENERGY 3 / RHYTHM 2 / MOTION 3. The page shows the product by letting you use it. One full field of green, for the promise that matters most: files stay on the PC.
 
 Every sentence must be true today. No numbers about detection until it has been measured on real malware, no quotes nobody said.
+
+Every movement explains something, plays once or follows the scroll, and never loops:
+
+- **The mouth** bites the file you pick and opens with the result. The three results are real, from scans of harmless samples. Scan them again when the app changes its words.
+- **The boxes** grow as you scroll, because fangscan goes into them one after the other.
+- **The eye** switches between what the script does watched and unwatched. That is the whole idea of the sandbox.
+- **The VirusTotal text, the pictures and the lines** follow the scroll, so the eye lands where the reading is.
+
+Without `site.js`, or when Windows is set to show no animations, the page stands still and says the same. Nothing is loaded from another website.
 
 ## The report
 

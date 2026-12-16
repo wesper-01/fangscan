@@ -7,7 +7,7 @@
 }
 * { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 24px; }
-body { margin: 0; background: var(--ground); color: var(--text); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; overflow-x: clip; background: var(--ground); color: var(--text); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
 h1, h2, h3, p, ul, ol, figure, dl, dd { margin: 0; }
 h1, h2, h3 { font-family: var(--head); font-weight: 600; text-wrap: balance; }
 h1 { font-size: clamp(46px, 8.8vw, 112px); line-height: .98; letter-spacing: -.025em; }
@@ -27,9 +27,6 @@ nav { display: flex; flex-wrap: wrap; gap: 0 26px; }
 nav a { display: flex; align-items: center; min-height: 44px; color: var(--soft); text-decoration: none; }
 nav a:hover { color: var(--text); }
 
-.hero { padding-top: clamp(40px, 7vw, 96px); }
-.hero .below { margin-top: 32px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 32px 64px; }
-.hero .lead { flex: 1 1 420px; max-width: 46ch; font-size: clamp(18px, 2vw, 21px); color: var(--soft); }
 .get { display: inline-flex; align-items: center; min-height: 56px; padding: 0 30px; border-radius: 4px; background: var(--green); color: var(--ink); font-size: 18px; font-weight: 600; text-decoration: none; transition: background .15s; }
 .get:hover { background: #5cf0a8; }
 .get + p { margin-top: 12px; }
@@ -37,35 +34,18 @@ nav a:hover { color: var(--text); }
 .shot img { border: 1px solid var(--line); border-radius: 4px; }
 .shot figcaption { margin-top: 14px; }
 
-section { margin-top: clamp(80px, 12vw, 152px); }
-.dig { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 40px 72px; align-items: center; }
-.dig p { margin-top: 20px; }
-.nest { padding: 26px; border-radius: 4px; background: var(--panel); font-family: "Cascadia Mono", Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; }
-.nest .nest { margin-top: 18px; padding: 18px 0 0 22px; border-top: 1px solid var(--line); border-radius: 0; }
-.nest small { display: block; margin-top: 2px; font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--mute); }
-.nest .bad, .nest .bad small { color: var(--danger); }
-
-.actor .shot { margin-top: 40px; }
-.actor p { margin-top: 20px; }
-
 .limits { background: var(--panel); padding: clamp(56px, 8vw, 104px) 0; }
 .limits dl { margin-top: 40px; border-top: 1px solid var(--line); }
 .limits dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 6px 48px; padding: 22px 0; border-bottom: 1px solid var(--line); }
 .limits dt { font-family: var(--head); font-weight: 600; font-size: 21px; line-height: 1.3; } .limits dd { color: var(--soft); }
 
 /* The one full field of the color, for the one promise that matters most. */
-.quiet { margin-top: 0; background: var(--green); color: var(--ink); padding: clamp(64px, 9vw, 120px) 0; }
+.quiet { --w: min(92vw, 460px); position: relative; overflow: hidden; margin-top: 0; background: var(--green); color: var(--ink); padding: calc(var(--w) * .27 + 56px) 0; }
 .quiet h2 { font-size: clamp(40px, 6.4vw, 80px); line-height: 1; } .quiet p { margin-top: 24px; font-size: 20px; } .quiet a { text-decoration-color: currentColor; } .quiet :focus-visible { outline-color: var(--ink); }
 
 .install { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 48px 72px; }
-.install ol { margin-top: 32px; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 26px; }
-.install li { position: relative; padding-left: 44px; color: var(--soft); counter-increment: n; }
-.install li::before { content: counter(n); position: absolute; left: 0; top: -6px; color: var(--green); font-family: var(--head); font-weight: 600; font-size: 26px; line-height: 1.35; }
-.install li b { color: var(--text); font-weight: 600; }
 .install aside { align-self: end; }
 .install aside p { margin: 10px 0 18px; }
-code { display: block; padding: 14px 16px; border-radius: 4px; background: var(--panel); color: var(--soft); font: 14px/1.6 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
-
 footer { margin-top: clamp(80px, 12vw, 152px); border-top: 1px solid var(--line); padding: 28px 0 40px; }
 footer .wide { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; }
 .plain { max-width: 760px; margin: 0; padding-top: clamp(32px, 5vw, 72px); }
@@ -75,10 +55,88 @@ footer .wide { display: flex; align-items: center; flex-wrap: wrap; justify-cont
 .plain h1 + p { margin-top: 24px; font-size: 20px; color: var(--text); }
 .plain ul { padding-left: 20px; max-width: 62ch; } .plain li + li { margin-top: 8px; }
 
-@media (max-width: 560px) { .get { width: 100%; justify-content: center; } .hero .below > div { width: 100%; } .nest { padding: 20px 18px; } .nest .nest { padding-left: 14px; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .mono { font: 15px/1.5 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
 footer nav a { color: inherit; }
-.second { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 20px 72px; } .second a { color: var(--green); }
-.second p + p { margin-top: 18px; }
-@media (max-width: 820px) { .dig, .install, .second { grid-template-columns: minmax(0, 1fr); } .limits dl > div { grid-template-columns: minmax(0, 1fr); } }
+
+section { margin-top: clamp(96px, 13vw, 176px); }
+.quiet, .limits { margin-top: clamp(96px, 13vw, 176px); } .limits + .quiet { margin-top: 0; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; cursor: pointer; }
+html:not(.js) .try { display: none; }
+
+/* The mouth: --shut goes from 0 (open) to 1 (the gums meet in the middle). */
+@property --shut { syntax: "<number>"; inherits: true; initial-value: 0; }
+.mouth { --h: max(100svh - 80px, 600px); --w: min(92vw, 600px); position: relative; overflow: hidden; display: grid; height: var(--h); transition: --shut .42s cubic-bezier(.7, 0, .25, 1), background-color .2s; }
+.jaw { position: absolute; z-index: 2; left: 50%; width: var(--w); height: auto; overflow: visible; pointer-events: none; fill: url(#bone); }
+.mouth .up { top: 0; transform: translate(-50%, calc(var(--shut) * var(--h) / 2)); }
+.mouth .down { bottom: 0; width: calc(var(--w) * .78); transform: translate(-50%, calc(var(--shut) * var(--h) / -2)) scaleY(-1); z-index: 1; }
+.inside { grid-area: 1 / 1; align-self: center; justify-self: center; width: 100%; max-width: 1160px; padding: 0 clamp(20px, 4vw, 48px); text-align: center; }
+.inside p { margin: 20px auto 0; }
+.lead { max-width: 46ch; font-size: clamp(18px, 2vw, 21px); color: var(--soft); }
+.feed { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 32px; }
+.feed button, .prey { min-height: 52px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 4px; background: var(--panel); font: 15px/1.4 "Cascadia Mono", Consolas, monospace; transition: border-color .15s, transform .15s; }
+.feed button:hover { border-color: var(--green); transform: translateY(-3px); }
+.prey { position: fixed; z-index: 1; margin: 0; pointer-events: none; }
+.says { color: var(--ink); } .says h2 { font-size: clamp(44px, 8vw, 100px); line-height: 1; } .says h2:focus { outline: none; }
+.says .label { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 0 12px; max-width: none; font-weight: 600; overflow-wrap: anywhere; }
+.says p { max-width: 54ch; font-size: clamp(17px, 1.6vw, 19px); }
+.again { min-height: 52px; margin-top: 26px; padding: 0 26px; border: 0; border-radius: 4px; background: var(--ink); color: var(--text); font-weight: 600; }
+.mouth[data-color] :focus-visible { outline-color: var(--ink); }
+.mouth[data-color=red] { background: var(--danger); } .mouth[data-color=green] { background: var(--green); } .mouth[data-color=white] { background: var(--text); }
+.mouth[data-color] .jaw { fill: var(--ground); }
+
+.meet { margin-top: 28px; } .meet > .mute { margin-inline: auto; text-align: center; }
+.below { margin-top: clamp(72px, 9vw, 120px); display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 32px 64px; }
+.below .lead { flex: 1 1 420px; font-size: clamp(20px, 2.4vw, 27px); line-height: 1.45; color: var(--text); }
+
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 40px 72px; align-items: center; }
+.step { margin-top: 28px; } .step p { margin-top: 8px; }
+.box { padding: 24px 28px; border: 1px solid var(--edge); border-radius: 4px; background: var(--panel); font: 18px/1.5 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+.box + .box { margin-top: 12px; } .box small { display: block; font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--mute); }
+.box.bad { border-color: var(--danger); background: var(--danger); color: var(--ink); } .box.bad small { color: inherit; }
+/* Pinned while you scroll through the three boxes; site.js sets the size of each. */
+.move .dig { height: 340vh; }
+.move .stage { position: sticky; top: 0; height: 100vh; height: 100svh; }
+.move .steps { display: grid; } .move .step { grid-area: 2 / 1; opacity: 0; transform: translateY(24px); transition: opacity .3s, transform .3s; } .move .step.on { opacity: 1; transform: none; }
+.move .zoom { position: relative; overflow: hidden; aspect-ratio: 1; max-height: 78svh; border-radius: 4px; }
+.move .box { position: absolute; inset: 0; margin: 0; }
+
+.actor > p { margin-top: 20px; }
+.eye { display: flex; align-items: center; gap: 16px; min-height: 60px; margin-top: 36px; padding: 0 20px 0 18px; border: 1px solid var(--edge); border-radius: 4px; background: none; font-weight: 600; font-size: 18px; } .eye:hover { border-color: var(--text); }
+.lid { transform-origin: 50% 50%; transition: transform .25s; } .eye[aria-checked=false] .lid { transform: scaleY(.08); }
+.eye i { width: 48px; height: 26px; padding: 4px; border-radius: 13px; background: var(--green); transition: background .2s; } .eye i::after { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); transform: translateX(22px); transition: transform .2s; }
+.eye[aria-checked=false] i { background: var(--mute); } .eye[aria-checked=false] i::after { transform: none; }
+.pair { display: grid; gap: 16px; margin-top: 16px; }
+.pc { padding: clamp(24px, 4vw, 48px); border-radius: 4px; background: var(--panel); } .pc.real { background: var(--danger); color: var(--ink); }
+.pc h3 { font-size: clamp(28px, 4vw, 46px); line-height: 1.1; }
+.pc ol { margin-top: 28px; padding: 0; list-style: none; } .pc li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 24px; padding: 14px 0; border-top: 1px solid var(--line); font-size: 19px; } .pc.real li { border-color: #05130c55; } .pc li:last-child { font-weight: 600; }
+.js .pair { gap: 0; } .js .pc { grid-area: 1 / 1; } .js .real { clip-path: circle(0 at 10% 0); transition: clip-path .7s cubic-bezier(.5, 0, .2, 1); } .js .alone .real { clip-path: circle(150% at 10% 0); }
+.js .pc li { opacity: 0; transform: translateX(-12px); transition: opacity .3s, transform .3s; } .js .seen:not(.alone) .pc:not(.real) li, .js .alone .real li { opacity: 1; transform: none; transition-delay: calc(var(--i) * .28s + .2s); }
+
+.second a { color: var(--green); } .second .soft { margin-top: 32px; }
+.lit { margin-top: 32px; max-width: none; font: 600 clamp(27px, 4vw, 46px)/1.25 var(--head); letter-spacing: -.008em; }
+
+/* Tied to scrolling where the browser can do that by itself; elsewhere things simply stand where they end up. */
+@supports (animation-timeline: view()) {
+  .move .grow img { animation: grow linear both; animation-timeline: view(); animation-range: entry 0% cover 45%; }
+  @keyframes grow { from { transform: perspective(1400px) rotateX(16deg) scale(.82); } }
+  .move .pan > div { overflow: hidden; aspect-ratio: 16 / 10; border: 1px solid var(--line); border-radius: 4px; view-timeline: --pan; }
+  .move .pan img { border: 0; animation: pan linear both; animation-timeline: --pan; animation-range: contain 0% contain 100%; }
+  @keyframes pan { to { transform: translateY(calc(-100% + var(--seen))); } }
+  .move .pan { --seen: calc((min(100vw, 1160px) - 2 * clamp(20px, 4vw, 48px)) * 10 / 16); }
+  .move .lit span { background: linear-gradient(90deg, var(--text) 50%, var(--edge) 50%) 100% 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: lit linear both; animation-timeline: view(); animation-range: entry 60% cover 50%; }
+  @keyframes lit { to { background-position: 0 0; } }
+  .move .limits dl > div { border: 0; background: linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat; animation: rule linear both; animation-timeline: view(); animation-range: entry 0% cover 30%; }
+  @keyframes rule { from { background-size: 0 1px; } }
+  .move .quiet { view-timeline: --quiet; } .move .quiet .jaw { animation: bite linear both; animation-timeline: --quiet; animation-range: entry 20% cover 50%; }
+  @keyframes bite { from { translate: 0 var(--from); } }
+}
+.quiet .jaw { fill: var(--panel); --from: -100%; } .quiet .up { top: 0; transform: translateX(-50%); } .quiet .down { bottom: 0; fill: var(--ground); --from: 100%; width: calc(var(--w) * .78); transform: translateX(-50%) scaleY(-1); }
+
+@media (max-width: 820px) {
+  .install { grid-template-columns: minmax(0, 1fr); } .limits dl > div { grid-template-columns: minmax(0, 1fr); }
+  .stage { grid-template-columns: minmax(0, 1fr); } .move .stage { align-content: center; gap: 28px; } .move .zoom { max-height: 42svh; aspect-ratio: auto; height: 42svh; }
+}
+@media (max-width: 560px) { .mouth { --h: max(100svh - 172px, 620px); } .get { width: 100%; justify-content: center; } .below > div { width: 100%; } .feed { flex-direction: column; } .move .pan > div { aspect-ratio: 4 / 5; } .move .pan { --seen: calc((100vw - 40px) * 5 / 4); } }
+@media (min-width: 821px) { header.wide { position: sticky; z-index: 5; top: 0; max-width: none; padding-inline: max(clamp(20px, 4vw, 48px), (100vw - 1160px) / 2 + 48px); background: var(--ground); } html { scroll-padding-top: 100px; } .move .stage { top: 80px; height: calc(100svh - 80px); } }
+@media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; } }
