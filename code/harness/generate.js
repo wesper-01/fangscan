@@ -66,6 +66,33 @@ Next\r
 WScript.Echo text\r
 `);
 
+// WScript.Shell also makes shortcuts and shows messages, which is all most scripts want from it.
+write('clean/shortcut.vbs', `' Puts a shortcut to the handbook on the desktop.\r
+Set sh = WScript.CreateObject("WScript.Shell")\r
+Set fso = CreateObject("Scripting.FileSystemObject")\r
+target = sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\\Handbook\\handbook.pdf"\r
+If fso.FileExists(target) Then\r
+  Set lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") & "\\Handbook.lnk")\r
+  lnk.TargetPath = target\r
+  lnk.Save\r
+End If\r
+sh.Popup "The shortcut is on your desktop.", 5, "Handbook"\r
+`);
+
+write('clean/shortcut.js', `// Makes the shortcut the installer asks for.
+var sh = WScript.CreateObject("WScript.Shell");
+var lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") + "\\\\Handbook.lnk");
+lnk.TargetPath = "C:\\\\Program Files\\\\Handbook\\\\handbook.pdf";
+lnk.Save();
+`);
+
+write('clean/network-reset.ps1', `# Resets the proxy and tells the user. Needs Windows PowerShell 5.1; the PowerShell ISE works too.
+netsh winhttp reset proxy
+$settings = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64('{"title":"Network"}')}')) | ConvertFrom-Json
+$popup = New-Object -ComObject WScript.Shell
+$popup.Popup('Your network settings were reset.', 5, $settings.title) | Out-Null
+`);
+
 // ---------- programs ----------
 // Real headers, but processor type 0 and no working code, so Windows can't start them.
 const crypto = require('crypto');

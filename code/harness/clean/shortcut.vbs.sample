@@ -1,0 +1,10 @@
+' Puts a shortcut to the handbook on the desktop.
+Set sh = WScript.CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+target = sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\Handbook\handbook.pdf"
+If fso.FileExists(target) Then
+  Set lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") & "\Handbook.lnk")
+  lnk.TargetPath = target
+  lnk.Save
+End If
+sh.Popup "The shortcut is on your desktop.", 5, "Handbook"

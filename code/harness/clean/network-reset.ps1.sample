@@ -1,0 +1,5 @@
+# Resets the proxy and tells the user. Needs Windows PowerShell 5.1; the PowerShell ISE works too.
+netsh winhttp reset proxy
+$settings = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('eyJ0aXRsZSI6Ik5ldHdvcmsifQ==')) | ConvertFrom-Json
+$popup = New-Object -ComObject WScript.Shell
+$popup.Popup('Your network settings were reset.', 5, $settings.title) | Out-Null

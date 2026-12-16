@@ -67,7 +67,9 @@ const RULE_TABLE: &[Rule] = &[
     ("msxml2.xmlhttp", 2, "downloads over HTTP (XMLHTTP)", "T1105"),
     ("msxml2.serverxmlhttp", 2, "downloads over HTTP (XMLHTTP)", "T1105"),
     ("microsoft.xmlhttp", 2, "downloads over HTTP (XMLHTTP)", "T1105"),
-    ("winhttp", 2, "downloads over HTTP (WinHttp)", "T1105"),
+    // The component or the library, not the proxy settings of the same name.
+    ("winhttp.", 2, "downloads over HTTP (WinHttp)", "T1105"),
+    ("winhttpopen", 2, "downloads over HTTP (WinHttp)", "T1105"),
     ("urldownloadtofile", 3, "downloads files", "T1105"),
     ("activexobject", 0, "creates COM objects", "T1559.001"), // old browser fallbacks do too
     ("powershell", 2, "starts PowerShell", "T1059.001"),
@@ -1716,13 +1718,13 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
             if text.contains(pattern) {
                 strong |= weight >= 3;
                 let weight = match weight {
+                    _ if only_reads(&text, pattern) => 0,
                     // In web code a telling word is only a mention, until the sandbox sees the script do it. An editor
                     // knows the names of all commands, and a web page has no sandbox.
                     2.. if js => 1,
                     2 if web => 1,
                     // PowerShell scripts name their own language in comments and checks.
-                    2 if pattern == "powershell" && matches!(ext, "ps1" | "psm1") => 1,
-                    _ if only_reads(&text, pattern) => 0,
+                    2 if pattern == "powershell" && matches!(ext, "ps1" | "psm1") => u32::from(starts_powershell(&text)),
                     _ => weight,
                 };
                 add(&mut f, weight, why.into(), technique);
@@ -1854,7 +1856,9 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                     judged = !pc.unreadable && pc.unavailable.is_none();
                     f.network = pc.network.clone();
                     f.touched = pc.touched.clone();
-                    for (rule, _, _) in vm.hits.iter().chain(&pc.hits) {
+                    let hits = || vm.hits.iter().chain(&pc.hits);
+                    let only_made = only_reads(&text, SHELL) && !vm.calls && !pc.calls;
+                    for (rule, _, _) in hits().filter(|h| !(only_made && h.0.0 == SHELL)) {
                         add(&mut f, rule.1, format!("[sandbox] {}", rule.2), rule.3);
                     }
                     for line in vm.shown.iter().chain(&pc.shown) {
@@ -1910,10 +1914,77 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
     Some(f)
 }
 
-/// Whether a script that names a place to start with Windows from only looks there, as support tools do.
+/// Whether a PowerShell script starts another PowerShell, rather than only naming its own language.
+fn starts_powershell(text: &str) -> bool {
+    let quotes = ['"', '\''];
+    text.match_indices("powershell").any(|(at, word)| {
+        let (before, after) = (&text[..at], &text[at + word.len()..]);
+        after.starts_with(".exe")
+            || after.trim_start_matches(quotes).trim_start().starts_with(['-', '/', '$', '&', '{', '(', '"', '\'', '`'])
+            || before.ends_with(quotes) && after.starts_with(quotes)
+            || ["&", "|", "start", "start-process", "-filepath"].iter().any(|w| before.trim_end_matches(quotes).trim_end().ends_with(w))
+    })
+}
+
+const SHELL: &str = "wscript.shell";
+
+/// Whether a script with a shell object in hand may use it to run something or to start with Windows. Anything called
+/// without spelling out its name counts too: the text can't tell what that does.
+fn calls_something(text: &str) -> bool {
+    let text: String = text.chars().filter(|c| !matches!(c, '^' | '`')).collect(); // escapes that cmd and PowerShell ignore
+    // What stands before and after each place where `name` is a word of its own.
+    let uses = |name: &str| -> Vec<(&str, &str)> {
+        let part = |c: char| c.is_alphanumeric() || c == '_';
+        let around = text.match_indices(name).map(|(at, _)| (&text[..at], &text[at + name.len()..]));
+        around.filter(|(before, after)| !before.ends_with(part) && !after.starts_with(part)).collect()
+    };
+    let space = |c: char| c.is_whitespace() || matches!(c, '_' | '['); // VBScript: "_" continues a line, x.[Run] is x.Run
+    let member = |name: &&str| {
+        let of = [".", "%", "foreach", "foreach-object"];
+        uses(name).iter().any(|(before, _)| of.iter().any(|o| before.trim_end_matches(space).ends_with(o)))
+    };
+    // VBScript's Execute is a statement; in "repairs to execute" and "# execute it" it is only a word.
+    let statement = |name: &&str| {
+        uses(name).iter().any(|(before, _)| {
+            let line = before.rsplit(['\n', '\r']).next().unwrap_or("").trim_end();
+            ["then", "else"].iter().any(|w| line.ends_with(w)) || !line.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '#' | '\'' | '.' | ','))
+        })
+    };
+    let packed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    // x."name"( and x.$name(
+    let quoted = packed.match_indices(['"', '\'']).any(|(at, quote)| {
+        packed[..at].ends_with('.') && packed[at + 1..].split_once(quote).is_some_and(|(name, after)| name.len() < 80 && after.starts_with('('))
+    });
+    let variable =
+        packed.split(".$").skip(1).any(|after| after.trim_start_matches(|c: char| c.is_alphanumeric() || matches!(c, '_' | ':' | '{' | '}')).starts_with('('));
+    // | % $name, | ForEach-Object -MemberName $name
+    let piped = ["|%", "|foreach", "|foreach-object"]
+        .iter()
+        .any(|p| packed.split(p).skip(1).any(|after| after.starts_with(['$', '(', '"', '\'']) || after.starts_with("-m")));
+    // A special folder that isn't named outright may be the Startup folder.
+    let folders = packed.replace("specialfolders.item(", "specialfolders(");
+    let unknown_folder = folders.split("specialfolders(").skip(1).any(|arg| {
+        let name = arg.strip_prefix(['"', '\'']).and_then(|a| a.split_once(['"', '\'']));
+        !name.is_some_and(|(_, after)| after.starts_with(')'))
+    });
+    let startup = ["\\startup", "startup\"", "startup'", "startup)", "shell:startup"];
+    let unnamed = [".(", "[\"", "['", "](", ".invoke", "invokemember", "invoke-expression", "scriptblock]", "fromcharcode", "newfunction", "callbyname"];
+    ["run", "exec", "regwrite", "sendkeys"].iter().any(|name| member(name))
+        || ["execute", "executeglobal"].iter().any(|name| statement(name))
+        || ["eval", "iex"].iter().any(|name| !uses(name).is_empty())
+        || quoted
+        || variable
+        || piped
+        || unknown_folder
+        || startup.iter().chain(&unnamed).any(|w| packed.contains(w))
+}
+
+/// Whether a script that names something malware uses only does the harmless part: looks at what starts with Windows,
+/// as support tools do, or has WScript.Shell make a shortcut or show a message.
 fn only_reads(text: &str, pattern: &str) -> bool {
     let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
     match pattern {
+        SHELL => !calls_something(text),
         "schtasks" => any(&["/query"]) && !any(&["/create", "/change", "/run", "/delete"]),
         "currentversion\\run" => {
             any(&["reg query", "reg.exe query", "get-itemproperty", "regread"])
@@ -1942,6 +2013,8 @@ struct Run {
     probed_java: bool,
     /// Java's SecurityManager stopped something, so the script got past Rhino's lockdown.
     refused: bool,
+    /// It did something a shell object can do harm with: see calls_something. Judged on whole lines, as `hits` are cut short.
+    calls: bool,
 }
 
 impl Run {
@@ -1960,6 +2033,7 @@ impl Run {
             run.probed_java |= line.starts_with("blocked: Java access");
             run.refused |= line.starts_with("blocked: security-manager");
             let real = ["call ", "new ", "set "].iter().any(|p| low.starts_with(p));
+            run.calls |= real && calls_something(&low);
             for (pattern, what) in TOUCHES {
                 if !code && low.contains(pattern) && !run.touched.contains(what) {
                     run.touched.push(what);
@@ -2347,6 +2421,60 @@ fn snippet(line: &str, at: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_object_counts_once_it_can_run_something() {
+        let harmless = |text: &str| only_reads(&format!("wscript.shell\n{text}"), SHELL);
+        assert!(harmless("s.createshortcut(s.specialfolders(\"desktop\") & n)\n$s.specialfolders.item('desktop')"));
+        assert!(harmless("s.popup \"All repairs were executed.\", 5, \"Evaluation\""));
+        assert!(harmless("# the repairs to execute\n[system.runtime.interopservices.marshal]\n$file = \"$name.$kind\"\n$x.startupinfo"));
+        assert!(harmless("$l = $s.createshortcut($to)\n$l.save()"));
+        for acts in [
+            "s.run x",
+            "s. _\r\n  run x",
+            "$s.r`un(x)",
+            "$s | % run x",
+            "$s | foreach-object run x",
+            "$s.$m(x)",
+            "$s.(a)(x)",
+            "$s.\"$m\"(x)",
+            "$s.'r'(x)",
+            "if a then execute x",
+            "b = eval(x)",
+            "iex x",
+            "$s.popup.invoke(x)",
+            "s.[run] x",
+            "callbyname s, b, 1, x",
+            "$s | % $m x",
+            "$s | foreach-object -membername $m x",
+            "s.specialfolders(\"start\" & \"up\")",
+            "s.specialfolders(n)",
+            "s[\"r\" + b](x)",
+            "execute x",
+            "s.exec(x)",
+            "s.regwrite x, 1",
+            "s.specialfolders(\"startup\")",
+        ] {
+            assert!(!harmless(acts), "{acts}");
+        }
+    }
+
+    #[test]
+    fn a_run_far_along_a_long_trace_line_still_counts() {
+        let made = format!("call WScript.CreateObject(\"WScript.Shell\").CreateShortcut(\"{}\")", "a".repeat(400));
+        assert!(!Run::read(&made).calls);
+        assert!(Run::read(&format!("{made}.Run(1)")).calls);
+    }
+
+    #[test]
+    fn naming_powershell_is_not_starting_it() {
+        for named in ["# needs windows powershell 5.1", "microsoft.powershell.utility", "the powershell gallery"] {
+            assert!(!starts_powershell(named), "{named}");
+        }
+        for started in ["powershell.exe", "powershell -x", "& powershell x", "start-process 'powershell' x", "$p = 'powershell'", "start powershell x"] {
+            assert!(starts_powershell(started), "{started}");
+        }
+    }
 
     #[test]
     fn traversal_reports_inaccessible_directories_and_continues_siblings() {

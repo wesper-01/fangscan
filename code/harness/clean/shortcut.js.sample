@@ -1,0 +1,5 @@
+// Makes the shortcut the installer asks for.
+var sh = WScript.CreateObject("WScript.Shell");
+var lnk = sh.CreateShortcut(sh.SpecialFolders("Desktop") + "\\Handbook.lnk");
+lnk.TargetPath = "C:\\Program Files\\Handbook\\handbook.pdf";
+lnk.Save();
