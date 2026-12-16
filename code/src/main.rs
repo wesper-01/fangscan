@@ -1811,7 +1811,10 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
             let mut converted = None;
             let runs = detonate(path, file_name, "pc").and_then(|mut trace| {
                 // Modern JavaScript: rewrite it once in the kind the sandbox engine reads, and run that instead.
-                if trace.contains("\nunreadable: ") && text.len() <= MAX_CONVERT && (clear || !BIG_SCAN.load(Relaxed)) {
+                // The engine reads x?.[0] but stumbles over it when x is missing, so a script that stopped there is rewritten too.
+                let stopped = || text.contains("?.") && trace.contains("\nerror: ") && Run::read(&trace).acts().next().is_none();
+                let newer = trace.contains("\nunreadable: ") || stopped();
+                if newer && text.len() <= MAX_CONVERT && (clear || !BIG_SCAN.load(Relaxed)) {
                     converted = detonate(path, file_name, "convert").ok().and_then(|code| Scratch::new(&code));
                     if let Some(copy) = &converted {
                         trace = detonate(&copy.0, file_name, "pc")?;
@@ -1819,7 +1822,8 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                 }
                 let path = converted.as_ref().map_or(path, |copy| &copy.0);
                 indicators(&trace, &mut f.indicators);
-                let pc = Run::read(&trace);
+                let mut pc = Run::read(&trace);
+                pc.unreadable |= newer && converted.is_none();
                 // Hiding means acting on the real PC only, so a script that did nothing there needs no VM run.
                 let vm = if pc.acts().next().is_some() { Run::read(&detonate(path, file_name, "vm")?) } else { Run::default() };
                 Ok((vm, pc))
@@ -2679,6 +2683,29 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         fs::write(&script, "class A { m() { return `x${1}`; } }\nconst f = async () => new A().m();\nf().then(v => WScript.Echo(v));\n").unwrap();
         let code = detonate(&script, "modern.js", "convert").expect("TypeScript's converter failed");
         assert!(code.contains("function"), "{code}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One word the sandbox's engine can't read must not be enough to keep a script out of the sandbox.
+    #[test]
+    fn newer_syntax_does_not_hide_what_a_script_does() {
+        let dir = temp_dir("newer-syntax");
+        let acts = "new ActiveXObject(\"WScript.Shell\").Run(\"notepad\");\n";
+        for (name, before) in [
+            ("module.mjs", "import data from \"./x.json\" with { type: \"json\" };\nconst here = import.meta.url, b = import/*a*/./*b*/meta.url;\n"),
+            ("names.mjs", "const v = 1;\nexport { v as \"a-b\" };\n"),
+            ("regex.js", "const r = /a/dg, s = /[\\p{L}--[a-z]]/v, m = /(?i:a)b/;\n"),
+            ("regex-only.js", "var m = /(?i:a)b/;\n"),
+            ("loop.mjs", "for await (const x of [1]) { x; }\n"),
+            ("using.mjs", "{ using x = { [Symbol.dispose]() {} }; await using y = { async [Symbol.asyncDispose]() {} }; }\n"),
+            ("optional.js", "const o = {}; const v = o?.a?.[0]?.(1) ?? 3;\n"),
+            ("return.js", "if (0) return;\n"),
+        ] {
+            let script = dir.join(name);
+            fs::write(&script, format!("{before}{acts}")).unwrap();
+            let f = scan_file(&script, true, &AtomicU64::new(0)).unwrap();
+            assert!(f.reasons.iter().any(|r| r.1 == "[sandbox] runs shell commands (WScript.Shell)"), "{name}: {:?} {:?}", f.reasons, f.unchecked);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -104,7 +104,42 @@ public class JsBox {
         "function Enumerator(c) {",
         "  var done = false;",
         "  this.atEnd = function () { return done; }; this.moveNext = function () { done = true; }; this.item = function () { return c; };",
-        "}");
+        "}",
+        // Rhino has no names for these; converted loops and generators stop without the first.
+        "['asyncIterator', 'dispose', 'asyncDispose'].forEach(function (name) {",
+        "  if (!Symbol[name]) Object.defineProperty(Symbol, name, {value: Symbol('Symbol.' + name)});",
+        "});");
+
+    /**
+     * Drives TypeScript's converter. What its version (4.9) doesn't know, or passes on although Rhino can't read it, is
+     * replaced by something older: what a script does matters here, not which letters its patterns match.
+     */
+    static final String CONVERT = String.join("\n",
+        "function older(context) {",
+        "  return function (file) {",
+        "    function visit(node) {",
+        "      if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword)", // import.meta
+        "        return ts.factory.createIdentifier('({url: ' + JSON.stringify(here) + ', main: true})');",
+        "      if (ts.isRegularExpressionLiteral(node)) {",
+        "        var end = node.text.lastIndexOf('/'), flags = node.text.slice(end + 1), body = node.text.slice(0, end);",
+        "        if (flags.indexOf('v') >= 0) return ts.factory.createRegularExpressionLiteral('/(?:)/' + flags.replace(/[dv]/g, ''));",
+        "        return ts.factory.createRegularExpressionLiteral(body.replace(/\\(\\?[ims]*(-[ims]*)?:/g, '(?:') + '/' + flags.replace('d', ''));",
+        "      }",
+        "      if (ts.isExportSpecifier(node) && /^[\"']/.test(source.slice(node.name.pos).trim())) return undefined;", // export {v as "a-b"}
+        "      return ts.visitEachChild(node, visit, context);",
+        "    }",
+        "    return ts.visitNode(file, visit);",
+        "  };",
+        "}",
+        "function convert(code, target) {",
+        "  var options = {target: target, module: 1, downlevelIteration: true, allowJs: true};",
+        "  return ts.transpileModule(code, {compilerOptions: options, transformers: {before: [older]}}).outputText;",
+        "}",
+        "source = source.replace(/([\"'])\\s*with\\s*(?=\\{[^{}]*\\})/g, '$1 assert ')", // import ... with {type: "json"}
+        "  .replace(/\\b(await\\s+)?using(?=\\s+[\\w$\\\\]+\\s*=[^=>])/g, 'const');",
+        "var old = convert(source, 1);",
+        // Waiting at the top level only works in modules: what is left of it is put in a function and converted again.
+        "/\\bawait\\b/.test(old) ? convert('(async function () {' + convert(source, 9) + '\\n})()', 1) : old");
 
     /** Touches Rhino's lazily loaded parts (regex, dates, JSON...) before the security manager goes on. */
     static final String WARMUP = String.join("\n",
@@ -243,10 +278,8 @@ public class JsBox {
                 // sample has been read yet. fangscan's 20 s limit covers that part.
                 watchdog();
                 g.put("source", g, src);
-                // Waiting at the top level only works in modules: what is left of it is put in a function and converted again.
-                out.print(Context.toString(cx.evaluateString(g, String.join("\n",
-                    "var options = {target: 1, module: 1, downlevelIteration: true, allowJs: true}, old = ts.transpile(source, options);",
-                    "/\\bawait\\b/.test(old) ? ts.transpile('(async function () {' + ts.transpile(source, {target: 9, module: 1}) + '\\n})()', options) : old"), "convert", 1, null)));
+                g.put("here", g, "file:///" + profile.get("scriptfullname").toString().replace('\\', '/'));
+                out.print(Context.toString(cx.evaluateString(g, CONVERT, "convert", 1, null)));
                 out.flush();
             } catch (Throwable e) { // out of budget, or the script crashed the converter
                 System.exit(3); // half a conversion is no use; fangscan sees the failure and keeps the original
@@ -273,6 +306,15 @@ public class JsBox {
             .replaceAll("@(\\w+)", "$1");
     }
 
+    static Script compile(Context cx, String src) {
+        try {
+            return cx.compileString(src, "sample", 1, null);
+        } catch (EvaluatorException e) {
+            if (!e.details().contains("invalid return")) throw e;
+            return cx.compileString("(function () {" + src + "\n})()", "sample", 1, null); // Node runs a file as a function body
+        }
+    }
+
     static void runOnce(String src) {
         budget = BUDGET;
         skewMs = 0;
@@ -289,8 +331,8 @@ public class JsBox {
             hooks(cx, g);
             Script script;
             try {
-                script = cx.compileString(src, "sample", 1, null);
-            } catch (EvaluatorException e) {
+                script = compile(cx, src);
+            } catch (RhinoException e) {
                 out.println("unreadable: " + cut(oneLine(e.details()))); // modern syntax, or not JavaScript at all
                 return;
             }
