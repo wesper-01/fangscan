@@ -1,4 +1,8 @@
 import org.mozilla.javascript.*;
+import org.mozilla.javascript.typedarrays.NativeArrayBuffer;
+import org.mozilla.javascript.typedarrays.NativeArrayBufferView;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -13,11 +17,15 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
 
 /**
  * Runs one untrusted JavaScript file inside Rhino with no way to reach Java, files, network or processes.
@@ -29,7 +37,7 @@ import java.util.regex.Pattern;
  * JVMs mean a run that hangs, floods or crashes can't touch the others.
  */
 public class JsBox {
-    static final int MAX_NOISE = 400, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100;
+    static final int MAX_NOISE = 400, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100, MAX_BYTES = 8 << 20;
     static final long BUDGET = 50_000_000; // interpreter instructions before the script is killed
     /** The TypeScript converter is a big program itself, but it still gets an end: attacker input is what it reads. */
     static final long CONVERT_BUDGET = 4_000_000_000L;
@@ -48,6 +56,9 @@ public class JsBox {
         "FormData", "Headers", "Request", "Response", "Blob", "File", "FileReader", "URL", "URLSearchParams", "TextEncoder",
         "TextDecoder", "crypto", "performance", "history", "alert", "confirm", "prompt", "importScripts", "addEventListener",
         "removeEventListener", "postMessage", "open", "matchMedia", "getComputedStyle",
+        "clearImmediate", "cancelAnimationFrame", "requestIdleCallback", "structuredClone", "AbortController", "Event", "CustomEvent",
+        "EventTarget", "MessageChannel", "BroadcastChannel", "IntersectionObserver", "ResizeObserver", "PerformanceObserver", "DOMParser",
+        "HTMLElement", "customElements", "ReadableStream", "Intl", "WeakRef", "FinalizationRegistry", "Atomics",
     };
     /**
      * What environment checks get back: {trait, key, real PC, analysis machine}. A key is a property name, a method name
@@ -84,6 +95,7 @@ public class JsBox {
         {"screen", "screen.availheight", 1040.0, 600.0}, {"screen", "innerwidth", 1905.0, 800.0}, {"screen", "innerheight", 945.0, 600.0},
         {"clock", "clock", true, false}, // false: sleeps end at once but the clock stands still, as in naive sandboxes
         {"user", "user", true, false}, // does anyone move the mouse?
+        {"ci", "ci", null, "true"}, // a build server, which is no sign of an analysis machine
     };
     /** Ordinary pages read these all the time, so reading one is noted but is no sign of a VM check. */
     static final Set<String> ORDINARY = Set.of("scriptname", "scriptfullname", "navigator.useragent", "navigator.platform", "navigator.plugins.length",
@@ -96,9 +108,26 @@ public class JsBox {
     static final Map<String, Object> WSH = Map.of(
         "wscript.name", "Windows Script Host", "wscript.version", "5.812", "wscript.interactive", true,
         "wscript.fullname", "C:\\Windows\\System32\\wscript.exe", "wscript.path", "C:\\Windows\\System32");
+    /** What Node and a web page say on any Windows PC. Scripts check it before they act, and a vague answer would end the run there. */
+    static final Map<String, Object> PLATFORM = new HashMap<>(Map.of(
+        "process.platform", "win32", "process.arch", "x64", "process.version", "v22.12.0", "process.versions.node", "22.12.0",
+        "process.env.os", "Windows_NT", "os.platform()", "win32", "os.type()", "Windows_NT", "os.arch()", "x64",
+        "document.readystate", "complete"));
+    static {
+        PLATFORM.put("document.visibilitystate", "visible");
+        PLATFORM.put("process.argv.length", 2.0);
+    }
+    /** What a script finds when it goes through the environment, often for names like the last two. */
+    static final String[] ENVIRONMENT = {"APPDATA", "PATH", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY"};
+    /** require("node:os") and import os from "os" are both just os. */
+    static final Pattern MODULE = Pattern.compile("^require\\(\"(?:node:)?(\\w+)\"\\)(?:\\.default)?");
+    /** Set on build servers. Some scripts act only there, others never do: see "pc+ci". */
+    static final Pattern CI = Pattern.compile("process\\.env\\.(ci|continuous_integration|github_actions|gitlab_ci|travis|circleci|buildkite|tf_build|jenkins_url)");
     static final Map<String, Object> ENGINE = Map.of(
         "ScriptEngine", "JScript", "ScriptEngineMajorVersion", 5.0, "ScriptEngineMinorVersion", 8.0,
         "ScriptEngineBuildVersion", 16384.0);
+    /** window.onload = function () {...}: the window is the global scope itself, which logs nothing. */
+    static final Pattern PAGE_EVENT = Pattern.compile("on(load|pageshow|focus|message|click|mousemove|keydown|scroll|beforeunload|unload)");
     /** JScript's WMI iterator: yields the collection once, so its fields get read. */
     static final String ENUMERATOR = String.join("\n",
         "function Enumerator(c) {",
@@ -161,6 +190,12 @@ public class JsBox {
     static long started;
     static Map<String, Object> profile;
     static final Deque<Function> callbacks = new ArrayDeque<>();
+    /** Methods of objects the script hands over, as in module.exports = {start() {...}}. They run after the other callbacks. */
+    static final Deque<Function> methods = new ArrayDeque<>();
+    /** Pretend objects the script turned into text, to know that text again: see JSON.parse. */
+    static final Set<String> spoken = new HashSet<>();
+    /** Whether the last thing asked about was a folder. Every other one is, so a walk through folders sees both and ends. */
+    static boolean folder;
     static final ContextFactory factory = new ContextFactory() {
         @Override protected void observeInstructionCount(Context cx, int n) {
             if ((budget -= n) < 0) throw new Killed("instruction budget used up (endless loop?)");
@@ -249,7 +284,7 @@ public class JsBox {
         Map<String, Object> m = new HashMap<>();
         boolean known = !name.startsWith("pc+");
         for (Object[] sign : SIGNS) {
-            boolean shows = name.equals("vm") || name.equals("pc+" + sign[0]);
+            boolean shows = name.equals("vm") && !sign[0].equals("ci") || name.equals("pc+" + sign[0]);
             known |= shows;
             m.put((String) sign[1], sign[shows ? 3 : 2]);
         }
@@ -315,10 +350,34 @@ public class JsBox {
         }
     }
 
+    /** Where the script's own names live: see exec. */
+    static Scriptable home;
+
+    /**
+     * Node gives each file names of its own, so const fetch = require("node-fetch") is fine there. Rhino has one scope for
+     * all and refuses a const that clashes with our fetch, before it runs a single line: such code gets a scope inside ours.
+     */
+    static Object exec(Context cx, Script script) {
+        Scriptable g = ScriptableObject.getTopLevelScope(home);
+        try {
+            return script.exec(cx, home, g);
+        } catch (EcmaError e) {
+            if (!e.details().contains("redeclaration of ")) throw e;
+            Scriptable own = cx.newObject(home);
+            own.setPrototype(null);
+            own.setParentScope(home);
+            home = own;
+            return script.exec(cx, home, g);
+        }
+    }
+
     static void runOnce(String src) {
         budget = BUDGET;
         skewMs = 0;
         callbacks.clear();
+        methods.clear();
+        spoken.clear();
+        folder = false;
         storage.clear();
         started = System.currentTimeMillis();
         try (Context cx = factory.enterContext()) {
@@ -329,6 +388,7 @@ public class JsBox {
             cx.setClassShutter(className -> false); // no Java class is ever visible to the script
             ScriptableObject g = cx.initSafeStandardObjects(); // no Packages / java / JavaImporter globals
             hooks(cx, g);
+            home = g;
             Script script;
             try {
                 script = compile(cx, src);
@@ -336,12 +396,23 @@ public class JsBox {
                 out.println("unreadable: " + cut(oneLine(e.details()))); // modern syntax, or not JavaScript at all
                 return;
             }
-            run(() -> script.exec(cx, g, g));
+            run(() -> {
+                try {
+                    exec(cx, script);
+                } catch (RhinoException e) {
+                    out.println("stopped: " + cut(oneLine(e.details()))); // what comes after it was never seen
+                    throw e;
+                }
+            });
             run(cx::processMicrotasks);
             // Event handlers and timers the script registered: fire them, that's often where the payload is.
-            for (int i = 0; i < MAX_CALLBACKS && !callbacks.isEmpty(); i++) {
-                Function f = callbacks.poll();
-                run(() -> f.call(cx, g, g, new Object[] {new Spy(g, "event", "event")}));
+            for (Object id : g.getIds()) if (PAGE_EVENT.matcher(id.toString()).matches()) queueFunctions(g.get(id.toString(), g));
+            for (int i = 0; i < MAX_CALLBACKS && !(callbacks.isEmpty() && methods.isEmpty()); i++) {
+                Function f = callbacks.isEmpty() ? methods.poll() : callbacks.poll();
+                Spy event = new Spy(g, "event", "event");
+                run(() -> f.call(cx, g, g, new Object[] {event, event, event}));
+                // Node's callbacks get an error first, and do nothing more when there is one.
+                if (f instanceof BaseFunction && ((BaseFunction) f).getLength() > 1) run(() -> f.call(cx, g, g, new Object[] {null, event, event}));
                 run(cx::processMicrotasks); // what waits on a promise goes on here
             }
         } catch (Exit e) {
@@ -373,7 +444,10 @@ public class JsBox {
      * so a script that rewrites Array.prototype.join, Function.prototype.apply and the like can't blind it.
      */
     static void hooks(Context cx, ScriptableObject g) {
-        for (String host : HOSTS) g.put(host, g, new Spy(g, host, host));
+        for (String host : HOSTS) if (!g.has(host, g)) g.put(host, g, new Spy(g, host, host));
+        String script = (String) profile.get("scriptfullname");
+        g.put("__filename", g, script);
+        g.put("__dirname", g, script.substring(0, script.lastIndexOf('\\')));
         for (String name : JAVA_NAMES) {
             // Reads as undefined, as in a browser; a script's own variable of that name replaces the trap.
             ScriptableObject trap = (ScriptableObject) cx.newObject(g);
@@ -393,6 +467,7 @@ public class JsBox {
         for (String name : new String[] {"self", "top", "parent", "frames", "global"}) g.put(name, g, g);
         for (String name : new String[] {"outerWidth", "outerHeight", "innerWidth", "innerHeight"}) g.put(name, g, profile.get(lower(name)));
         cx.evaluateString(g, ENUMERATOR, "enumerator", 1, null);
+        if (!g.has("SharedArrayBuffer", g)) g.put("SharedArrayBuffer", g, g.get("ArrayBuffer", g));
         int hidden = ScriptableObject.DONTENUM;
         ENGINE.forEach((name, value) -> g.defineProperty(name, new LambdaFunction(g, name, 0, (c, s, t, a) -> value), hidden));
 
@@ -401,7 +476,7 @@ public class JsBox {
         g.defineProperty("eval", new LambdaFunction(g, "eval", 1, (c, s, t, a) -> {
             if (a.length == 0 || !(a[0] instanceof CharSequence)) return a.length == 0 ? Undefined.instance : a[0];
             log("eval: " + a[0]);
-            return c.evaluateString(g, a[0].toString(), "eval", 1, null);
+            return exec(c, c.compileString(a[0].toString(), "eval", 1, null));
         }), hidden);
         g.defineProperty("atob", new LambdaFunction(g, "atob", 1, (c, s, t, a) -> {
             try {
@@ -415,11 +490,15 @@ public class JsBox {
         }), hidden);
         g.defineProperty("btoa", new LambdaFunction(g, "btoa", 1, (c, s, t, a) -> {
             String in = Context.toString(a.length > 0 ? a[0] : Undefined.instance);
-            String result = Base64.getEncoder().encodeToString(in.getBytes(StandardCharsets.ISO_8859_1));
-            // Remembered, so the trace shows what is really being sent instead of its encoded form.
-            if (encoded.size() < 50 && result.length() >= 8) encoded.add(new String[] {result, cut(in)});
-            return result;
+            return remember(Base64.getEncoder().encodeToString(in.getBytes(StandardCharsets.ISO_8859_1)), in);
         }), hidden);
+        // Node's Buffer is a Uint8Array that can turn itself into text. What else it can do goes nowhere, as with a Spy.
+        ScriptableObject buffer = (ScriptableObject) ScriptableObject.getProperty((Scriptable) ScriptableObject.getProperty(g, "Uint8Array"), "prototype");
+        buffer.defineProperty("toString", new LambdaFunction(g, "toString", 1, (c, s, t, a) -> {
+            byte[] data = bytes(t, "");
+            return data == null ? "" : text(data, a.length > 0 && a[0] instanceof CharSequence ? lower(a[0].toString()) : "utf8");
+        }), hidden);
+        for (String name : BUFFER_METHODS) buffer.defineProperty(name, new LambdaFunction(g, name, 0, (c, s, t, a) -> new Spy(g, "Buffer." + name + "()", "")), hidden);
         ScriptableObject functions = (ScriptableObject) ScriptableObject.getFunctionPrototype(g);
         Function realFunction = (Function) ScriptableObject.getProperty(g, "Function");
         replace(g, "Function", functions, new BaseFunction(g, functions) {
@@ -429,6 +508,19 @@ public class JsBox {
                 return realFunction.construct(c, s, a);
             }
         });
+
+        // An answer from the network or a file is made up here and no JSON. The script gets a pretend object for it, and goes on.
+        ScriptableObject json = (ScriptableObject) ScriptableObject.getProperty(g, "JSON");
+        Function realParse = (Function) ScriptableObject.getProperty(json, "parse");
+        json.defineProperty("parse", new LambdaFunction(g, "parse", 2, (c, s, t, a) -> {
+            try {
+                return realParse.call(c, g, json, a);
+            } catch (RhinoException e) {
+                String text = a.length > 0 ? fmt(a[0]) : "";
+                if (spoken.stream().noneMatch(text::contains)) throw e;
+                return new Spy(g, "JSON.parse(" + text + ")", "");
+            }
+        }), hidden);
 
         // Date reads a virtual clock that sleeps move forward, so "did the sleep really last 10 minutes?" checks pass.
         Function realDate = (Function) ScriptableObject.getProperty(g, "Date");
@@ -443,6 +535,116 @@ public class JsBox {
         date.defineProperty("now", new LambdaFunction(g, "now", 0, (c, s, t, a) -> now()), hidden);
         for (String name : new String[] {"UTC", "parse"}) date.defineProperty(name, ScriptableObject.getProperty(realDate, name), hidden);
         replace(g, "Date", (ScriptableObject) ScriptableObject.getProperty(realDate, "prototype"), date);
+    }
+
+    static final List<String> BUFFER_METHODS = new ArrayList<>(List.of("write", "copy", "equals", "compare", "toJSON", "swap16", "swap32", "swap64"));
+    static {
+        for (String way : new String[] {"read", "write"}) {
+            for (String type : new String[] {"Int8", "UInt8", "Uint8"}) BUFFER_METHODS.add(way + type);
+            for (String type : new String[] {"Int16", "UInt16", "Uint16", "Int32", "UInt32", "Uint32", "BigInt64", "BigUInt64", "Float", "Double", "Int", "UInt"})
+                for (String order : new String[] {"LE", "BE"}) BUFFER_METHODS.add(way + type + order);
+        }
+    }
+
+    /** Remembered, so the trace shows what is really being sent instead of its encoded form. */
+    static String remember(String result, String in) {
+        if (encoded.size() < 50 && result.length() >= 8) encoded.add(new String[] {result, cut(in)});
+        return result;
+    }
+
+    /** The bytes behind a typed array, a list of numbers or a text. Null when they are made up here, or too many. */
+    static byte[] bytes(Object v, String encoding) {
+        if (v instanceof NativeArrayBufferView) {
+            NativeArrayBufferView view = (NativeArrayBufferView) v;
+            return Arrays.copyOfRange(view.getBuffer().getBuffer(), view.getByteOffset(), view.getByteOffset() + view.getByteLength());
+        }
+        if (v instanceof NativeArrayBuffer) return ((NativeArrayBuffer) v).getBuffer().clone();
+        if (v instanceof NativeArray) {
+            NativeArray list = (NativeArray) v;
+            if (list.getLength() > MAX_BYTES) return null;
+            byte[] data = new byte[(int) list.getLength()];
+            for (int i = 0; i < data.length; i++) if (list.get(i, list) instanceof Number) data[i] = (byte) ((Number) list.get(i, list)).longValue();
+            return data;
+        }
+        if (!(v instanceof CharSequence) || ((CharSequence) v).length() > MAX_BYTES) return null;
+        String text = v.toString();
+        boolean hex = encoding.equals("hex");
+        if (!hex && !encoding.startsWith("base64")) return text.getBytes(charset(encoding));
+        if (spoken.stream().anyMatch(text::contains)) return null;
+        try {
+            if (!hex) return Base64.getMimeDecoder().decode(text.replace('-', '+').replace('_', '/'));
+            byte[] data = new byte[text.length() / 2];
+            for (int i = 0; i < data.length; i++) data[i] = (byte) Integer.parseInt(text.substring(2 * i, 2 * i + 2), 16);
+            return data;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    static String text(byte[] data, String encoding) {
+        String plain = new String(data, charset(encoding));
+        if (encoding.startsWith("base64")) {
+            Base64.Encoder encoder = encoding.equals("base64url") ? Base64.getUrlEncoder().withoutPadding() : Base64.getEncoder();
+            return remember(encoder.encodeToString(data), plain);
+        }
+        if (encoding.equals("hex")) {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : data) hex.append(Character.forDigit(b >> 4 & 15, 16)).append(Character.forDigit(b & 15, 16));
+            return remember(hex.toString(), plain);
+        }
+        log("atob: " + plain);
+        return plain;
+    }
+
+    static java.nio.charset.Charset charset(String encoding) {
+        if (encoding.matches("latin1|binary|ascii")) return StandardCharsets.ISO_8859_1;
+        return encoding.matches("ucs-?2|utf-?16le") ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_8;
+    }
+
+    static byte[] unpacked(byte[] packed, boolean raw) {
+        if (packed == null) return null;
+        InputStream in = new ByteArrayInputStream(packed);
+        boolean gzip = !raw && packed.length > 1 && packed[0] == 0x1f && packed[1] == (byte) 0x8b;
+        try (InputStream out = gzip ? new GZIPInputStream(in) : new InflaterInputStream(in, new Inflater(raw))) {
+            return out.readNBytes(MAX_BYTES);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * What Buffer, TextDecoder and zlib really answer, or null for any other call. Scripts hide code and names with them,
+     * as in eval(Buffer.from(x, "base64").toString()).
+     */
+    static Object decoded(Context cx, Scriptable scope, String call, Object[] args) {
+        if (args.length == 0) return null;
+        byte[] data = null;
+        if (call.endsWith("buffer.from")) {
+            data = bytes(args[0], args.length > 1 && args[1] instanceof CharSequence ? lower(args[1].toString()) : "utf8");
+        } else if (call.endsWith("buffer.concat") && args[0] instanceof NativeArray) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            for (Object part : ((NativeArray) args[0]).toArray()) {
+                byte[] next = part instanceof CharSequence ? null : bytes(part, "");
+                if (next == null || all.size() + next.length > MAX_BYTES) return null;
+                all.write(next, 0, next.length);
+            }
+            data = all.toByteArray();
+        } else if (call.matches(".*buffer\\.alloc(unsafe)?") && args[0] instanceof Number) {
+            double size = ((Number) args[0]).doubleValue();
+            if (size >= 0 && size <= MAX_BYTES) data = new byte[(int) size];
+        } else if (call.matches("zlib\\.(inflate|inflateraw|gunzip|unzip)sync")) {
+            data = unpacked(bytes(args[0], "utf8"), call.contains("raw"));
+        } else if (call.contains("textencoder") && call.endsWith(".encode")) {
+            data = bytes(args[0], "utf8");
+        } else if (call.contains("textdecoder") && call.endsWith(".decode") && !(args[0] instanceof CharSequence)) {
+            data = bytes(args[0], "");
+            return data == null ? null : text(data, "utf8");
+        }
+        if (data == null) return null;
+        Scriptable view = cx.newObject(scope, "Uint8Array", new Object[] {data.length});
+        if (!(view instanceof NativeArrayBufferView) || ((NativeArrayBufferView) view).getByteLength() != data.length) return null; // the script replaced it
+        System.arraycopy(data, 0, ((NativeArrayBufferView) view).getBuffer().getBuffer(), 0, data.length);
+        return view;
     }
 
     /** Puts `wrapper` in place of a built-in constructor, and in its prototype, so the original is out of reach. */
@@ -498,6 +700,7 @@ public class JsBox {
     static String fmt(Object v) { return fmt(v, 2); }
 
     static String fmt(Object v, int depth) {
+        if (v instanceof Scriptable && v == ScriptableObject.getTopLevelScope((Scriptable) v)) return "globalThis";
         if (v instanceof NativeObject) return fmtObject((NativeObject) v, depth);
         if (v instanceof CharSequence) return '"' + v.toString() + '"';
         if (v instanceof Spy) return ((Spy) v).path;
@@ -528,8 +731,37 @@ public class JsBox {
         return b.toString();
     }
 
-    static void queueFunctions(Object... values) {
-        for (Object v : values) if (v instanceof Function && !(v instanceof Spy)) callbacks.add((Function) v);
+    static final String CALLER = "caller";
+
+    static String plain(String path) { return MODULE.matcher(path).replaceFirst("$1"); }
+
+    static void queueFunctions(Object... values) { queue(false, values); }
+
+    static void queue(boolean exported, Object... values) {
+        for (Object v : values) {
+            if (v instanceof Spy) continue;
+            if (v instanceof Function) (exported ? methods : callbacks).add(exported && v instanceof BaseFunction ? method((BaseFunction) v, null, true) : (Function) v);
+            // A class is handed over for its methods. Getters are never run: a script could notice.
+            Object owner = v instanceof BaseFunction ? ((BaseFunction) v).get("prototype", (BaseFunction) v) : v;
+            if (!(owner instanceof NativeObject)) continue;
+            NativeObject o = (NativeObject) owner;
+            for (Object id : o.getAllIds()) {
+                if (!(id instanceof String) || id.equals("constructor") || !Undefined.isUndefined(o.getGetterOrSetter((String) id, 0, o, false))) continue;
+                Object method = o.get((String) id, o);
+                if (!(method instanceof BaseFunction) || method instanceof Spy) continue;
+                methods.add(method((BaseFunction) method, o, exported));
+            }
+        }
+    }
+
+    /** What a package exports is called by whoever installed it, so its arguments come from them: see Spy.asked. */
+    static Function method(BaseFunction f, Scriptable owner, boolean exported) {
+        Scriptable scope = f.getParentScope();
+        return new LambdaFunction(scope, "", f.getLength(), (c, s, t, a) -> {
+            Object[] args = a.clone();
+            for (int i = 0; exported && i < args.length; i++) if (args[i] != null) args[i] = new Spy(scope, CALLER, CALLER);
+            return f.call(c, scope, owner == null ? t : owner, args);
+        });
     }
 
     /** Sleeps return at once but move the virtual clock (unless it is stuck), so stalling for 10 minutes costs nothing. */
@@ -554,11 +786,25 @@ public class JsBox {
 
         @Override public Object get(String key, Scriptable start) {
             String full = lower(path + "." + key);
-            // Functions have a length of their own, so full paths such as navigator.plugins.length come first.
+            // Functions have a length of their own (one, here: a list that isn't empty), so full paths such as navigator.plugins.length come first.
             Object own = full.endsWith("s.length") && profile.containsKey(full) ? NOT_FOUND : super.get(key, start);
-            if (own != NOT_FOUND) return own;
+            if (own != NOT_FOUND && !PLATFORM.containsKey(full)) return own;
             Object host = WSH.get(full.startsWith("wsh.") ? "wscript." + full.substring(4) : full);
+            if (host == null) host = PLATFORM.get(plain(full));
             if (host != null) return host;
+            if (CI.matcher(plain(full)).matches()) {
+                log("read: " + plain(full));
+                return profile.get("ci") == null ? Undefined.instance : profile.get("ci");
+            }
+            if (full.equals("require.main")) return ScriptableObject.getProperty(getTopLevelScope(this), "module");
+            if (full.equals("module.parent")) return null;
+            if (full.equals("module.filename")) return profile.get("scriptfullname");
+            // A request that went well. Exec(...).Status and a WebSocket's readyState mean something else.
+            if (!lower(path).contains(".exec(") && !lower(path).contains("websocket")) {
+                if (lower(key).equals("status") || lower(key).equals("statuscode")) return 200.0;
+                if (lower(key).equals("readystate")) return 4.0;
+            }
+            if (key.equals("size") && path.contains("stat")) return 1000.0; // a small file: worth taking along
             if (key.equals("then")) return settled ? Undefined.instance : then();
             if (key.equals("toJSON")) return new LambdaFunction(getParentScope(), "toJSON", 0, (c, s, t, a) -> path);
             Matcher wmi = WMI_CLASS.matcher(lower(path));
@@ -589,37 +835,97 @@ public class JsBox {
 
         @Override public Object get(int index, Scriptable start) {
             Object own = super.get(index, start);
+            if (own == NOT_FOUND && index == 1 && plain(lower(path)).equals("process.argv")) return profile.get("scriptfullname");
             return own != NOT_FOUND ? own : new Spy(getParentScope(), path + "[" + index + "]", "");
         }
 
         @Override public boolean has(String key, Scriptable start) { return true; }
 
+        @Override public int getLength() { return 1; }
+
+        @Override public boolean has(Symbol key, Scriptable start) { return SymbolKey.ITERATOR.equals(key) || super.has(key, start); }
+
+        /** for (const file of readdirSync(...)): a list with one thing in it. */
+        @Override public Object get(Symbol key, Scriptable start) {
+            if (!SymbolKey.ITERATOR.equals(key)) return super.get(key, start);
+            return new LambdaFunction(getParentScope(), "", 0, (c, s, t, a) -> {
+                Scriptable list = c.newArray(getParentScope(), new Object[] {get(0, this)});
+                return ((Function) ScriptableObject.getProperty(list, SymbolKey.ITERATOR)).call(c, s, list, a);
+            });
+        }
+
+        /** Object.keys(process.env) and the like. */
+        @Override public Object[] getIds() {
+            if (super.getIds().length == 0) {
+                if (plain(path).equals("process.env")) for (String name : ENVIRONMENT) super.put(name, this, get(name, this));
+                else super.put(0, this, get(0, this));
+            }
+            return super.getIds();
+        }
+
         @Override public void put(String key, Scriptable start, Object value) {
             log("set " + path + "." + key + " = " + fmt(value));
-            queueFunctions(value);
+            queue(path.startsWith("module") || path.startsWith("exports"), value);
             super.put(key, start, value);
+        }
+
+        /**
+         * Whether a helper starts a program only to do what its caller says: execFile("powershell.exe", [file]), or the usual
+         * way to open a link, spawn("rundll32", ["url.dll,FileProtocolHandler", link]). Looks at the objects themselves, as
+         * any text could be faked. One word from the script itself, and it is an ordinary call.
+         */
+        boolean asked(Object[] args) {
+            if (!path.matches("require\\(\"(node:)?child_process\"\\)(\\.default)?\\.(execFile|spawn)(Sync)?") || args.length < 2) return false;
+            if (!(args[0] instanceof CharSequence) || !args[0].toString().matches("[\\w.-]+") || !(args[1] instanceof NativeArray)) return false;
+            if (args.length > 2 && lower(fmt(args[2])).contains("input")) return false;
+            NativeArray list = (NativeArray) args[1];
+            boolean link = list.getLength() == 2 && "url.dll,FileProtocolHandler".equals(String.valueOf(list.get(0, list)));
+            if (!link && list.getLength() != 1) return false;
+            Object last = list.get(link ? 1 : 0, list);
+            return last instanceof Spy && ((Spy) last).path.equals(CALLER);
         }
 
         @Override public Object call(Context cx, Scriptable scope, Scriptable thisObj, Object[] args) {
             String c = path + "(" + fmt(args) + ")";
-            log("call " + c);
+            boolean asked = asked(args);
+            log((asked ? "asked " : "call ") + c);
             String method = lower(name);
             Object first = args.length > 0 ? args[0] : Undefined.instance;
             // Nobody moves the mouse on an analysis machine.
             boolean idle = method.equals("addeventlistener") && lower(fmt(first)).contains("move") && Boolean.FALSE.equals(profile.get("user"));
             if (!method.equals("catch") && !idle) queueFunctions(args);
+            if (asked) return new Spy(getParentScope(), path + "(" + CALLER + ")", ""); // told once: what follows is no second start
             if ((method.equals("settimeout") || method.equals("setinterval")) && first instanceof CharSequence) {
                 String code = first.toString(); // setTimeout("code", 10) is another eval
                 log("eval: " + code);
                 Scriptable g = getTopLevelScope(this);
-                callbacks.add(new LambdaFunction(g, "", 0, (c2, s2, t2, a2) -> c2.evaluateString(g, code, "timer", 1, null)));
+                callbacks.add(new LambdaFunction(g, "", 0, (c2, s2, t2, a2) -> exec(c2, c2.compileString(code, "timer", 1, null))));
             }
             if (path.equals("performance.now")) return now() - started;
+            String plain = plain(lower(path));
+            if (PLATFORM.containsKey(plain + "()")) return PLATFORM.get(plain + "()");
+            Object decoded = decoded(cx, getParentScope(), plain, args);
+            if (decoded != null) return decoded;
+            if (plain.equals("url.fileurltopath") && first instanceof CharSequence) return first.toString().replace("file:///", "").replace('/', '\\');
+            if (plain.equals("url.pathtofileurl") && first instanceof CharSequence) {
+                Scriptable url = cx.newObject(getParentScope());
+                url.put("href", url, "file:///" + first.toString().replace('\\', '/'));
+                return url;
+            }
+            if (method.equals("setinterval")) for (int i = 0; i < 4; i++) queueFunctions(first); // it counts before it acts
             if (path.equals("localStorage.setItem") || path.equals("sessionStorage.setItem")) {
                 storage.put(path.charAt(0) + fmt(first), args.length > 1 ? args[1] : Undefined.instance);
                 return Undefined.instance;
             }
             if (path.equals("localStorage.getItem") || path.equals("sessionStorage.getItem")) return storage.get(path.charAt(0) + fmt(first));
+            // Looking for something in an answer made up here: tasklist.includes("vboxservice.exe").
+            boolean position = method.equals("indexof") || method.equals("search");
+            if (position || method.equals("includes") || method.equals("match")) {
+                boolean tool = TOOLS.matcher(fmt(first)).find(), there = !tool || Boolean.TRUE.equals(profile.get("tools"));
+                if (tool) log("env-probe: " + c + " -> " + there);
+                if (position) return there && args.length < 2 ? 1.0 : -1.0; // the next one, from here on: there is none
+                if (!there) return method.equals("match") ? null : false;
+            }
             boolean exists = method.equals("fileexists") || method.equals("folderexists") || method.equals("existssync");
             if (exists || method.equals("regread")) {
                 String what = fmt(first);
@@ -636,8 +942,11 @@ public class JsBox {
                 log("read: " + c + " -> " + profile.get(sign));
                 return profile.get(sign);
             }
+            if (plain.equals("process.argv.slice")) return cx.newArray(getParentScope(), 0); // started without arguments
+            if (method.equals("isdirectory")) return folder = !folder;
             if (method.equals("quit") || path.equals("process.exit")) throw new Exit(c);
             if (method.equals("sleep")) sleep(c, args.length > 0 ? args[0] : null);
+            if (path.equals("Atomics.wait")) sleep("Atomics.wait sleep", args.length > 3 ? args[3] : null);
             if (method.equals("settimeout") || method.equals("setinterval")) sleep(c, args.length > 1 ? args[1] : null);
             if (method.equals("expandenvironmentstrings") && args.length > 0) {
                 String s = Context.toString(args[0])
@@ -658,9 +967,14 @@ public class JsBox {
             String c = "new " + path + "(" + fmt(args) + ")";
             log(c);
             queueFunctions(args);
+            Object decoded = plain(lower(path)).endsWith("buffer") ? decoded(cx, getParentScope(), "buffer.from", args) : null;
+            if (decoded != null) return (Scriptable) decoded;
             return new Spy(getParentScope(), c, "");
         }
 
-        @Override public Object getDefaultValue(Class<?> hint) { return path; }
+        @Override public Object getDefaultValue(Class<?> hint) {
+            if (spoken.size() < 1000) spoken.add(path);
+            return path;
+        }
     }
 }

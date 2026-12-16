@@ -68,6 +68,7 @@ JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every l
 |---|---|
 | `== guard security-manager` | the SecurityManager is in place (first line; a run that ends without it counts as stopped early) |
 | `call <path>(<args>)` | a simulated object's method is called |
+| `asked <path>(<args>)` | an exported function starts a program with nothing but what its caller gave it |
 | `new <path>(<args>)` | a simulated object is created |
 | `set <path> = <value>` | a property of a simulated object is set |
 | `eval: ` / `new Function: ` / `atob: ` | code or text the script built at run time |
@@ -75,6 +76,7 @@ JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every l
 | `read: <what>` | the script read something private (cookies, env) |
 | `long-sleep: ` / `timer: ` | a wait of 30 s or more, skipped |
 | `error: ` | the script threw |
+| `stopped: ` | the script's own code ended with that error, so the rest of it never ran (reported as not fully checked) |
 | `blocked: Java access (<name>)` | the script reached for a hidden Java global |
 | `blocked: security-manager refused <what>` | the SecurityManager stopped something: the script got past Rhino's lockdown |
 | `unreadable: ` | the file could not be parsed as JavaScript |
