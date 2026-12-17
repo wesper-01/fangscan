@@ -62,18 +62,18 @@ java -Xmx256m -Xss4m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -
 
 ### Trace protocol
 
-JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every line a script can influence starts with a fixed prefix chosen by JsBox, newlines in script values are removed, and lines are cut to a fixed length, so a script can't forge a line of another kind. Text the script encoded itself is told behind the line as `[btoa(<text>)]`; the line keeps its own words.
+JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every line a script can influence starts with a fixed prefix chosen by JsBox, newlines in script values are removed, and lines are cut to a fixed length, so a script can't forge a line of another kind. Text the script encoded itself is told behind the line as `[btoa(<text>)]`; the line keeps its own words. Lines without a word from a rule stop after 400. Lines with one get 20 for each rule and 2,000 more for all rules together, and losing one after that is told with `killed: `.
 
 | Prefix | Written when |
 |---|---|
 | `== guard security-manager` | the SecurityManager is in place (first line; a run that ends without it counts as stopped early) |
 | `call <path>(<args>)` | a simulated object's method is called |
-| `asked <path>(<args>)` | an exported function starts a program with nothing but what its caller gave it |
+| `asked <path>(<args>)` | an exported function starts a program with nothing but what its caller gave it, or passes more of the caller's words on to that program |
 | `new <path>(<args>)` | a simulated object is created |
 | `set <path> = <value>` | a property of a simulated object is set |
 | `eval: ` / `new Function: ` / `atob: ` | code or text the script built at run time |
 | `env-probe: <what> -> <answer>` | the script asked about the machine |
-| `read: <what>` | the script read something private (cookies, env) |
+| `read: <what>` | the script read something private (cookies, env). One that looks for a build server (`CI` and the like) is run again as if on one |
 | `long-sleep: ` / `timer: ` | a wait of 30 s or more, skipped |
 | `error: ` | the script threw |
 | `stopped: ` | the script's own code ended with that error, so the rest of it never ran (reported as not fully checked) |
@@ -83,7 +83,7 @@ JsBox writes one line per event to stdout. Rust reads it in `Run::read`. Every l
 | `unreadable: ` | the file could not be parsed as JavaScript |
 | `unavailable: ` | JsBox refused to run (no SecurityManager) |
 | `exit: ` | the script called `WScript.Quit` or similar |
-| `killed: ` | the run was stopped: instruction budget, memory, stall, or (written by Rust) `killed: sandbox timed out` or `killed: sandbox stopped early` (always reported as not fully checked) |
+| `killed: ` | the run was stopped: instruction budget, memory, stall, more timers and handlers than the 100 it runs, or (written by Rust) `killed: sandbox timed out` or `killed: sandbox stopped early` (always reported as not fully checked) |
 
 ## Statuses
 

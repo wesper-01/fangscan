@@ -37,7 +37,7 @@ import java.util.zip.InflaterInputStream;
  * JVMs mean a run that hangs, floods or crashes can't touch the others.
  */
 public class JsBox {
-    static final int MAX_NOISE = 400, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100, MAX_BYTES = 8 << 20;
+    static final int MAX_NOISE = 400, MAX_KNOWN = 2000, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100, MAX_BYTES = 8 << 20;
     static final long BUDGET = 50_000_000; // interpreter instructions before the script is killed
     /** The TypeScript converter is a big program itself, but it still gets an end: attacker input is what it reads. */
     static final long CONVERT_BUDGET = 4_000_000_000L;
@@ -182,6 +182,7 @@ public class JsBox {
     static String[] patterns = {}; // fangscan's lowercase rule patterns, sent on stdin
     static int[] quota = {};
     static int noise; // lines left for calls no rule matches; none during warm-up
+    static int known; // lines left for calls a rule matches, besides the rule's own
     static volatile long budget;
     static boolean converting;
     static long skewMs;
@@ -192,10 +193,15 @@ public class JsBox {
     static final Deque<Function> callbacks = new ArrayDeque<>();
     /** Methods of objects the script hands over, as in module.exports = {start() {...}}. They run after the other callbacks. */
     static final Deque<Function> methods = new ArrayDeque<>();
+    /** Repeating timers that still go on, each with what it runs. Their later rounds come last, as they may never end. */
+    static final Deque<Object[]> repeating = new ArrayDeque<>();
+    static Function round; // the timer or handler being run
     /** Pretend objects the script turned into text, to know that text again: see JSON.parse. */
     static final Set<String> spoken = new HashSet<>();
     /** Whether the script ran code that was made up here: see running. */
     static boolean unseen;
+    /** Whether the script looked for a build server. */
+    static boolean looked;
     /** Whether the last thing asked about was a folder. Every other one is, so a walk through folders sees both and ends. */
     static boolean folder;
     static final ContextFactory factory = new ContextFactory() {
@@ -259,6 +265,7 @@ public class JsBox {
         quota = new int[patterns.length];
         Arrays.fill(quota, PER_RULE);
         noise = MAX_NOISE;
+        known = MAX_KNOWN;
         watchdog();
         runOnce(conditionalCompilation(src));
     }
@@ -378,8 +385,9 @@ public class JsBox {
         skewMs = 0;
         callbacks.clear();
         methods.clear();
+        repeating.clear();
         spoken.clear();
-        folder = unseen = false;
+        folder = unseen = looked = false;
         storage.clear();
         started = System.currentTimeMillis();
         try (Context cx = factory.enterContext()) {
@@ -409,14 +417,20 @@ public class JsBox {
             run(cx::processMicrotasks);
             // Event handlers and timers the script registered: fire them, that's often where the payload is.
             for (Object id : g.getIds()) if (PAGE_EVENT.matcher(id.toString()).matches()) queueFunctions(g.get(id.toString(), g));
-            for (int i = 0; i < MAX_CALLBACKS && !(callbacks.isEmpty() && methods.isEmpty()); i++) {
-                Function f = callbacks.isEmpty() ? methods.poll() : callbacks.poll();
+            for (int i = 0; i < MAX_CALLBACKS && !(callbacks.isEmpty() && methods.isEmpty() && repeating.isEmpty()); i++) {
+                if (callbacks.isEmpty() && methods.isEmpty()) {
+                    repeating.add(repeating.peek());
+                    callbacks.add((Function) repeating.poll()[1]);
+                }
+                Function f = round = callbacks.isEmpty() ? methods.poll() : callbacks.poll();
                 Spy event = new Spy(g, "event", "event");
                 run(() -> f.call(cx, g, g, new Object[] {event, event, event}));
                 // Node's callbacks get an error first, and do nothing more when there is one.
                 if (f instanceof BaseFunction && ((BaseFunction) f).getLength() > 1) run(() -> f.call(cx, g, g, new Object[] {null, event, event}));
+                round = null;
                 run(cx::processMicrotasks); // what waits on a promise goes on here
             }
+            if (!callbacks.isEmpty() || !methods.isEmpty() || !repeating.isEmpty()) throw new Killed("more than " + MAX_CALLBACKS + " timers and handlers");
         } catch (Exit e) {
             out.println("exit: " + cut(oneLine(e.getMessage())));
         } catch (Killed k) {
@@ -682,8 +696,9 @@ public class JsBox {
     }
 
     /**
-     * One trace line. Lines matching a fangscan rule can't be crowded out (each rule has its own quota) or padded
-     * away (a long line keeps the text around every match); anything else stops after MAX_NOISE lines.
+     * One trace line. Lines matching a fangscan rule can't be crowded out (each rule has PER_RULE of its own, all of them
+     * MAX_KNOWN more, and it is told when one is lost after that) or padded away (a long line keeps the text around each
+     * rule's first match past the cut); anything else stops after MAX_NOISE lines.
      */
     static void log(String s) {
         s = oneLine(s);
@@ -693,15 +708,17 @@ public class JsBox {
         StringBuilder shown = new StringBuilder(cut(s)).append(cut(plain.toString()));
         s += plain;
         String low = lower(s);
-        boolean signal = false;
+        boolean match = false, signal = false;
         for (int i = 0; i < patterns.length; i++) {
-            int at = low.indexOf(patterns[i]);
-            if (at < 0) continue;
+            if (!low.contains(patterns[i])) continue;
+            match = true;
             signal |= quota[i]-- > 0;
-            if (at + patterns[i].length() > MAX_TEXT)
+            int at = low.indexOf(patterns[i], Math.max(0, MAX_TEXT - patterns[i].length() + 1)); // the first one not shown yet
+            if (at >= 0)
                 shown.append(" ...[cut]... ").append(s, Math.max(0, at - 100), Math.min(s.length(), at + 200));
         }
-        if (signal || noise-- > 0) out.println(shown);
+        if (signal || (match ? known-- : noise--) > 0) out.println(shown);
+        else if (match && known == -1) out.println("killed: more than " + MAX_KNOWN + " lines that match a rule"); // once, for the first one lost
     }
 
     /** Newlines are escaped here, once, so script text can never start a trace line of its own. */
@@ -733,7 +750,7 @@ public class JsBox {
         if (depth == 0) return "{...}";
         StringBuilder b = new StringBuilder("{");
         Object[] ids = o.getIds();
-        for (int i = 0; i < Math.min(ids.length, 20); i++) {
+        for (int i = 0; i < ids.length; i++) {
             boolean index = ids[i] instanceof Integer;
             String name = index ? null : ids[i].toString();
             Object getter = o.getGetterOrSetter(name, index ? (Integer) ids[i] : 0, o, false);
@@ -741,7 +758,7 @@ public class JsBox {
             Object value = index ? o.get((Integer) ids[i], o) : getter == null ? o.get(name, o) : null;
             b.append(i == 0 ? "" : ", ").append(ids[i]).append(": ").append(getter == null ? fmt(value, depth - 1) : "getter");
         }
-        return b.append(ids.length > 20 ? ", ...}" : "}").toString();
+        return b.append("}").toString();
     }
 
     static String fmt(Object[] args) {
@@ -797,6 +814,7 @@ public class JsBox {
     static class Spy extends BaseFunction {
         final String path, name;
         boolean settled; // the result of a promise: no longer something to wait for
+        String program; // the program behind this, when it was started only for the caller: see asked
 
         Spy(Scriptable scope, String path, String name) {
             super(scope, ScriptableObject.getFunctionPrototype(scope));
@@ -809,11 +827,14 @@ public class JsBox {
             // Functions have a length of their own (one, here: a list that isn't empty), so full paths such as navigator.plugins.length come first.
             Object own = full.endsWith("s.length") && profile.containsKey(full) ? NOT_FOUND : super.get(key, start);
             if (own != NOT_FOUND && !PLATFORM.containsKey(full)) return own;
+            // Told with the program's name, unlike the rest of it: here the script can still give it words of its own.
+            if (program != null && (key.equals("stdin") || key.equals("stdio"))) return new Spy(getParentScope(), program + "." + key, key);
             Object host = WSH.get(full.startsWith("wsh.") ? "wscript." + full.substring(4) : full);
             if (host == null) host = PLATFORM.get(plain(full));
             if (host != null) return host;
             if (CI.matcher(plain(full)).matches()) {
-                log("read: " + plain(full));
+                if (!looked) out.println("read: " + plain(full)); // past the limits on lines: without it there is no second run
+                looked = true;
                 return profile.get("ci") == null ? Undefined.instance : profile.get("ci");
             }
             if (full.equals("require.main")) return ScriptableObject.getProperty(getTopLevelScope(this), "module");
@@ -860,7 +881,10 @@ public class JsBox {
         }
 
         /** Everything but the iterator Rhino's old for-in asks for: a pretend one never ends. */
-        @Override public boolean has(String key, Scriptable start) { return !key.equals("__iterator__"); }
+        @Override public boolean has(String key, Scriptable start) {
+            if (CI.matcher(plain(lower(path + "." + key))).matches()) return !Undefined.isUndefined(get(key, start));
+            return !key.equals("__iterator__");
+        }
 
         @Override public int getLength() { return 1; }
 
@@ -893,35 +917,57 @@ public class JsBox {
         /**
          * Whether a helper starts a program only to do what its caller says: execFile("powershell.exe", [file]), or the usual
          * way to open a link, spawn("rundll32", ["url.dll,FileProtocolHandler", link]). Looks at the objects themselves, as
-         * any text could be faked. One word from the script itself, and it is an ordinary call.
+         * any text could be faked. One word from the script itself, and it is an ordinary call, also when it is typed in later.
          */
         boolean asked(Object[] args) {
+            if (path.matches("(caller|process\\.stdin)\\.pipe")) return true;
+            if (path.matches(".*\\)\\.std(in|io).*")) {
+                return args.length == 0 || name.matches("on|once|setEncoding|setDefaultEncoding") || name.matches("write|end") && given(args[0]);
+            }
             if (!path.matches("require\\(\"(node:)?child_process\"\\)(\\.default)?\\.(execFile|spawn)(Sync)?") || args.length < 2) return false;
             if (!(args[0] instanceof CharSequence) || !args[0].toString().matches("[\\w.-]+") || !(args[1] instanceof NativeArray)) return false;
-            if (args.length > 2 && lower(fmt(args[2])).contains("input")) return false;
+            if (args.length > 2 && args[2] instanceof Scriptable && speaks((Scriptable) args[2])) return false;
             NativeArray list = (NativeArray) args[1];
             boolean link = list.getLength() == 2 && "url.dll,FileProtocolHandler".equals(String.valueOf(list.get(0, list)));
             if (!link && list.getLength() != 1) return false;
-            Object last = list.get(link ? 1 : 0, list);
-            return last instanceof Spy && ((Spy) last).path.equals(CALLER);
+            return given(list.get(link ? 1 : 0, list));
+        }
+
+        static boolean given(Object v) { return v == null || v instanceof Spy && ((Spy) v).path.equals(CALLER); }
+
+        /** Whether these settings may give the program words its caller did not, or name another program to run it with. */
+        static boolean speaks(Scriptable settings) {
+            if (settings instanceof Spy) return !given(settings);
+            for (String key : new String[] {"input", "shell", "argv0"}) {
+                Object v = ScriptableObject.getProperty(settings, key);
+                if (v != NOT_FOUND && !Undefined.isUndefined(v) && !(v instanceof Boolean) && !given(v)) return true;
+            }
+            Object in = ScriptableObject.getProperty(settings, "stdio");
+            if (in instanceof Scriptable && !(in instanceof Spy)) in = ScriptableObject.getProperty((Scriptable) in, 0);
+            if (in instanceof Spy) return !((Spy) in).path.matches("(caller|process)\\b.*"); // a file, say
+            return in instanceof Scriptable || in instanceof Number && ((Number) in).intValue() != 0; // the same file as {fd: 3} or 3
         }
 
         @Override public Object call(Context cx, Scriptable scope, Scriptable thisObj, Object[] args) {
+            boolean asked = asked(args); // before it is shown: a list can change once it was read
             String c = path + "(" + fmt(args) + ")";
-            boolean asked = asked(args);
             log((asked ? "asked " : "call ") + c);
             String method = lower(name);
             Object first = args.length > 0 ? args[0] : Undefined.instance;
             // Nobody moves the mouse on an analysis machine.
             boolean idle = method.equals("addeventlistener") && lower(fmt(first)).contains("move") && Boolean.FALSE.equals(profile.get("user"));
             if (!method.equals("catch") && !idle) queueFunctions(args);
-            if (asked) return new Spy(getParentScope(), path + "(" + CALLER + ")", ""); // told once: what follows is no second start
+            if (asked) {
+                Spy child = new Spy(getParentScope(), path + "(" + CALLER + ")", ""); // told once: what follows is no second start
+                child.program = path + "(" + fmt(first) + ", " + CALLER + ")";
+                return child;
+            }
             if ((method.equals("settimeout") || method.equals("setinterval")) && first instanceof CharSequence) {
                 String code = first.toString(); // setTimeout("code", 10) is another eval
                 log("eval: " + code);
                 running(code);
                 Scriptable g = getTopLevelScope(this);
-                callbacks.add(new LambdaFunction(g, "", 0, (c2, s2, t2, a2) -> exec(c2, c2.compileString(code, "timer", 1, null))));
+                callbacks.add((Function) (first = new LambdaFunction(g, "", 0, (c2, s2, t2, a2) -> exec(c2, c2.compileString(code, "timer", 1, null)))));
             }
             if (path.equals("performance.now")) return now() - started;
             String plain = plain(lower(path));
@@ -934,7 +980,8 @@ public class JsBox {
                 url.put("href", url, "file:///" + first.toString().replace('\\', '/'));
                 return url;
             }
-            if (method.equals("setinterval")) for (int i = 0; i < 4; i++) queueFunctions(first); // it counts before it acts
+            // Only a round of its own ends a timer: how many there would be before anything else does is not known.
+            if (method.startsWith("clear") && args.length > 0) repeating.removeIf(t -> t[0] == args[0] && t[1] == round);
             if (path.equals("localStorage.setItem") || path.equals("sessionStorage.setItem")) {
                 storage.put(path.charAt(0) + fmt(first), args.length > 1 ? args[1] : Undefined.instance);
                 return Undefined.instance;
@@ -982,7 +1029,9 @@ public class JsBox {
                 log("env-probe: " + c + " -> " + machine);
                 return machine instanceof Integer ? cx.newArray(getParentScope(), (Integer) machine) : machine;
             }
-            return new Spy(getParentScope(), c, "");
+            Spy answer = new Spy(getParentScope(), c, "");
+            if (method.equals("setinterval") && first instanceof Function && !(first instanceof Spy)) repeating.add(new Object[] {answer, first});
+            return answer;
         }
 
         @Override public Scriptable construct(Context cx, Scriptable scope, Object[] args) {
