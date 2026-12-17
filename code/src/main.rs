@@ -3050,7 +3050,11 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         assert!(told(&large, "too large to rewrite"), "{:?}", large.unchecked);
 
         // Dense modern code: rewriting this takes TypeScript about ten times the work it may do, however fast the PC.
-        let class = |i| format!("class C{i} {{ async m{i}({{ a, b = [1] }} = {{}}, ...r) {{ for (const [k, v] of Object.entries(r)) {{ await this.x?.[k]?.(v); }} return {{ ...a, b: [...b, ...r] }}; }} }}\n");
+        let class = |i| {
+            format!(
+                "class C{i} {{ async m{i}({{ a, b = [1] }} = {{}}, ...r) {{ for (const [k, v] of Object.entries(r)) {{ await this.x?.[k]?.(v); }} return {{ ...a, b: [...b, ...r] }}; }} }}\n"
+            )
+        };
         let slow = scan("slow.js", acts.to_string() + &(0..400).map(class).collect::<String>());
         assert!(told(&slow, "too much work to rewrite"), "{:?}", slow.unchecked);
         // A rewrite made slow on purpose must not hide a small script: it still counts as one nobody could run.
