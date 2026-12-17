@@ -28,7 +28,7 @@ fangscan is a rule-based second opinion. It has never been measured against a la
 | Sandbox run | 20 s, 50 million instructions, 768 MB, 100 timers and handlers (every round of a repeating timer counts) | reported as only partly seen, not clean |
 | Calls the sandbox notes down | 2,000 with a word from a rule, and 20 more for each rule | reported as only partly seen, not clean |
 | One call, as noted down | its first 4,000 characters, and the text around the first mention of each word from a rule after that | the rest is not looked at |
-| Modern-JS conversion | scripts up to 512 KB | larger ones run unconverted and may fail to parse |
+| Modern-JS conversion | scripts up to 512 KB, 20 s per rewrite | larger or slower ones are not run: static checks only, and the report says which limit it was |
 | Trigger discovery | scans of up to 2,000 files | skipped in larger scans |
 
 ## Signatures
@@ -39,6 +39,7 @@ fangscan is a rule-based second opinion. It has never been measured against a la
 
 - The sandbox needs Java 17 to 23 (SecurityManager). Without it, JavaScript is reported as not fully checked.
 - The sandbox's simulated objects return made-up answers; a script that checks them closely can tell it is not on a real PC.
+- Rewriting modern JavaScript runs TypeScript inside the sandbox engine, which is slow: on the developer's PC about 5 to 8 s for a 51 KB script, 30 s for an 82 KB minified one and 100 s for 63 KB of dense modern code. The 20 s limit is time on the clock, so a script near it can be rewritten on an idle PC and run out of time on a busy one. It is then not fully checked, and a small script with a strong warning sign gets 2 points for not being run: the same file can be marked suspicious on a busy PC only.
 - A package's helper that starts a program with nothing but its caller's words is not flagged for that. Words of its own count as arguments, in the settings or typed in later, but not as the default for a missing argument, and a changed environment (`env`) is not judged.
 - A script that looks for a build server, with `process.env.CI` or `GITHUB_ACTIONS` for example, is run again as if on one. One that looks in a roundabout way, such as through a list of all variables, is not.
 - In a `for (let ...)` loop, the timers and handlers set up in it all see the counter's last value instead of their own, so a step that waits for its own number is not seen.

@@ -1809,13 +1809,22 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
             let clear = strong || f.reasons.iter().any(|r| r.0 >= 2);
             let mut judged = false;
             let mut converted = None;
+            // Why a script the sandbox can't read was not rewritten either: the report says so.
+            let mut why = String::new();
             let runs = detonate(path, file_name, "pc").and_then(|mut trace| {
                 // Modern JavaScript: rewrite it once in the kind the sandbox engine reads, and run that instead.
                 // The engine reads x?.[0] but stumbles over it when x is missing, so a script that stopped there is rewritten too.
                 let stopped = || text.contains("?.") && trace.contains("\nerror: ") && Run::read(&trace).acts().next().is_none();
                 let newer = trace.contains("\nunreadable: ") || stopped();
-                if newer && text.len() <= MAX_CONVERT && (clear || !BIG_SCAN.load(Relaxed)) {
-                    converted = detonate(path, file_name, "convert").ok().and_then(|code| Scratch::new(&code));
+                if newer && text.len() > MAX_CONVERT {
+                    why = format!(", over {} KB, too large to rewrite", MAX_CONVERT >> 10);
+                } else if newer && !clear && BIG_SCAN.load(Relaxed) {
+                    why = ", not rewritten in a scan this big; scan the file alone to see it".into();
+                } else if newer {
+                    match detonate(path, file_name, "convert") {
+                        Ok(code) => converted = Scratch::new(&code),
+                        Err(e) => why = format!(", {e}"),
+                    }
                     if let Some(copy) = &converted {
                         trace = detonate(&copy.0, file_name, "pc")?;
                     }
@@ -1840,8 +1849,8 @@ fn scan_as(path: &Path, data: Option<&[u8]>, file_name: &str, sandbox: bool, byt
                 Ok((first, vm, pc)) => {
                     let path = converted.as_ref().map_or(path, |copy| &copy.0);
                     if pc.unreadable {
-                        add(&mut f, 0, "[sandbox] could not run it: newer or broken JavaScript".into(), "");
-                        f.unchecked.push("JavaScript the sandbox could not run (newer or broken syntax): static checks only".into());
+                        add(&mut f, 0, format!("[sandbox] could not run it: newer or broken JavaScript{why}"), "");
+                        f.unchecked.push(format!("JavaScript the sandbox could not run (newer or broken syntax{why}): static checks only"));
                     }
                     if pc.stopped {
                         f.unchecked.push("the script stopped on an error in the JavaScript sandbox, so its behaviour was only partly seen".into());
@@ -2376,7 +2385,11 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
     let mut trace = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
     if profile == "convert" {
         // Half a conversion, none, or one cut off by a limit, is no use: the caller keeps the original.
-        return if status == Some(0) && !trace.trim().is_empty() { Ok(trace) } else { Err("could not rewrite modern JavaScript".into()) };
+        return match status {
+            Some(0) if !trace.trim().is_empty() => Ok(trace),
+            None => Err(format!("rewriting it took longer than {} s", SANDBOX_TIMEOUT.as_secs())),
+            _ => Err("TypeScript could not rewrite it".into()),
+        };
     }
     if let Some(line) = ending(status, &trace) {
         trace.push_str(&line);
@@ -3015,6 +3028,30 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         assert!(code.is_err(), "a crash passed as a conversion: {code:?}");
         let f = scan_file(&script, true, &AtomicU64::new(0)).unwrap();
         assert!(f.unchecked.iter().any(|u| u.contains("static checks only")), "{:?}", f.unchecked);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A modern script that is not rewritten says why, so a busy PC is not mistaken for broken code.
+    #[test]
+    fn a_script_that_is_not_rewritten_says_why() {
+        let dir = temp_dir("convert-why");
+        let acts = "new ActiveXObject(\"WScript.Shell\").Run(\"notepad\");\n";
+        let scan = |name: &str, text: String| {
+            let script = dir.join(name);
+            fs::write(&script, text).unwrap();
+            scan_file(&script, true, &AtomicU64::new(0)).unwrap()
+        };
+        let told = |f: &Finding, why: &str| f.unchecked.iter().any(|u| u.contains(why) && u.contains("static checks only"));
+
+        let large = scan("large.js", acts.to_string() + &"const f = async () => 1;\n".repeat(MAX_CONVERT / 20));
+        assert!(told(&large, "too large to rewrite"), "{:?}", large.unchecked);
+
+        // Dense modern code: TypeScript needs well over a minute to rewrite this in the sandbox.
+        let class = |i| format!("class C{i} {{ async m{i}({{ a, b = [1] }} = {{}}, ...r) {{ for (const [k, v] of Object.entries(r)) {{ await this.x?.[k]?.(v); }} return {{ ...a, b: [...b, ...r] }}; }} }}\n");
+        let slow = scan("slow.js", acts.to_string() + &(0..400).map(class).collect::<String>());
+        assert!(told(&slow, "took longer than 20 s"), "{:?}", slow.unchecked);
+        // A rewrite made slow on purpose must not hide a small script: it still counts as one nobody could run.
+        assert!(slow.reasons.iter().any(|r| r.1.contains("could not be run to check")), "{:?}", slow.reasons);
         fs::remove_dir_all(&dir).unwrap();
     }
 

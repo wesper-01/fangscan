@@ -16,7 +16,7 @@ Plenty of malware checks whether it's being analysed and does nothing if so. fan
 
 ### What happens inside the sandbox
 
-Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes a few seconds per script, so scripts over 512 KB are left out and can hide in their size, and scans of more than 2,000 files only do it for scripts with a clear warning sign.
+Modern JavaScript (classes, `async`, `import`) is first rewritten in an older form the sandbox engine can run, inside the same locked sandbox. Rewriting takes from a few seconds to minutes per script, so scripts over 512 KB are left out and can hide in their size, a rewrite is stopped after 20 s, and scans of more than 2,000 files only do it for scripts with a clear warning sign. A script that is not rewritten is reported as not fully checked, with the reason.
 
 The sandbox holds no real data, so private data is just its own name. When a script sends `document.cookie` or all of `process.env` to a website, that name shows up in the request, and the report says what was sent where.
 
