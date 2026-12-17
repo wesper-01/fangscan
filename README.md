@@ -74,7 +74,7 @@ Some malware behaves while it's being watched. So fangscan runs suspicious JavaS
 
 ![Rules have holes: there is no list of known viruses in fangscan, so it can miss one, or warn for nothing. Only JavaScript is run: a program or PowerShell script that hides its insides well can get past it. No key, no look inside: real encryption can't be broken when the key is not in the file. It can't block: it can't stop a program that you start, so keep your antivirus on.](docs/images/misses.svg)
 
-It can quarantine dangerous files by itself if you turn that on. All size limits and gaps are in [Limitations](docs/LIMITATIONS.md), and what the sandbox does and doesn't protect against is in the [threat model](docs/THREAT-MODEL.md).
+It can quarantine dangerous files by itself if you turn that on. Archives, PDFs and Office files are opened by a separate helper with fewer rights: if a file crashes or hangs it, only that file is marked as not fully checked. All size limits and gaps are in [Limitations](docs/LIMITATIONS.md), and what the sandbox and that helper do and don't protect against is in the [threat model](docs/THREAT-MODEL.md).
 
 </details>
 
