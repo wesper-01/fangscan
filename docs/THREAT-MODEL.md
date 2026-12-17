@@ -60,7 +60,7 @@ What the two sandboxes still allow. Each was checked against the code; none is h
 
 ## Features reviewed
 
-- **TypeScript conversion**: runs the TypeScript compiler inside the same sandbox, with its own instruction budget and the same 20 s and memory limits. A conversion that is cut off is reported, not used, and the report says why a script was not converted. A script can make its conversion slow on purpose to stay out of the sandbox: it then gets static checks only, plus 2 points if it is small and has a strong warning sign. The 20 s is time on the clock, so a script near it can be converted on an idle PC and not on a busy one. Kept.
+- **TypeScript conversion**: runs the TypeScript compiler inside the same sandbox, with the same memory limit. An instruction budget (a billion, about 10 s of work) decides whether a script is converted, not the clock, so a busy PC gets the same answer; a 60 s limit stays behind it. A conversion that is cut off is reported, not used, and the report says why a script was not converted. A script can make its conversion expensive on purpose to stay out of the sandbox: it then gets static checks only, plus 2 points if it is small and has a strong warning sign. Kept.
 - **Trigger discovery** (eleven extra runs per evasive script): kept, but skipped in scans of more than 2,000 files, where it multiplied JVM starts.
 - **Defender as an oracle**: when Windows refuses to read a file because an antivirus flagged it, the report now says "your antivirus (not fangscan) blocked this file as malware". Unsigned programs are now checked in memory, so fewer files are written to `%TEMP%`. Signed programs and some scripts still are, because `WinVerifyTrust` needs a file.
 

@@ -377,6 +377,8 @@ static ASKED_NOW: AtomicBool = AtomicBool::new(false);
 /// What stands in for the triggers of an evasive script in a big scan.
 const NOT_LOOKED_FOR: &str = "not looked for in a scan this big; scan the file alone to see";
 const SANDBOX_TIMEOUT: Duration = Duration::from_secs(20);
+/// A rewrite ends on its instruction budget in JsBox, the same on a busy PC; this only stops one slowed down far past it.
+const CONVERT_TIMEOUT: Duration = Duration::from_secs(60);
 const SUSPICIOUS: u32 = 3;
 const MALWARE: u32 = 5;
 
@@ -2364,7 +2366,7 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
         let _ = stdout.read_to_end(&mut out);
         out
     });
-    let deadline = Instant::now() + SANDBOX_TIMEOUT;
+    let deadline = Instant::now() + if profile == "convert" { CONVERT_TIMEOUT } else { SANDBOX_TIMEOUT };
     let status = loop {
         if let Some(code) = contained.try_wait().map_err(|e| e.to_string())? {
             break Some(code);
@@ -2387,7 +2389,8 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
         // Half a conversion, none, or one cut off by a limit, is no use: the caller keeps the original.
         return match status {
             Some(0) if !trace.trim().is_empty() => Ok(trace),
-            None => Err(format!("rewriting it took longer than {} s", SANDBOX_TIMEOUT.as_secs())),
+            Some(4) => Err("too much work to rewrite".into()), // JsBox: CONVERT_BUDGET used up
+            None => Err(format!("rewriting it took longer than {} s", CONVERT_TIMEOUT.as_secs())),
             _ => Err("TypeScript could not rewrite it".into()),
         };
     }
@@ -3046,10 +3049,10 @@ var a = []; while (true) a.push(new Array(100000).join('x'));
         let large = scan("large.js", acts.to_string() + &"const f = async () => 1;\n".repeat(MAX_CONVERT / 20));
         assert!(told(&large, "too large to rewrite"), "{:?}", large.unchecked);
 
-        // Dense modern code: TypeScript needs well over a minute to rewrite this in the sandbox.
+        // Dense modern code: rewriting this takes TypeScript about ten times the work it may do, however fast the PC.
         let class = |i| format!("class C{i} {{ async m{i}({{ a, b = [1] }} = {{}}, ...r) {{ for (const [k, v] of Object.entries(r)) {{ await this.x?.[k]?.(v); }} return {{ ...a, b: [...b, ...r] }}; }} }}\n");
         let slow = scan("slow.js", acts.to_string() + &(0..400).map(class).collect::<String>());
-        assert!(told(&slow, "took longer than 20 s"), "{:?}", slow.unchecked);
+        assert!(told(&slow, "too much work to rewrite"), "{:?}", slow.unchecked);
         // A rewrite made slow on purpose must not hide a small script: it still counts as one nobody could run.
         assert!(slow.reasons.iter().any(|r| r.1.contains("could not be run to check")), "{:?}", slow.reasons);
         fs::remove_dir_all(&dir).unwrap();

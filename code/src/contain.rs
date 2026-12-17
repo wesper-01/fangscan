@@ -25,8 +25,8 @@ use std::time::Duration;
 
 /// Committed memory one sandbox process may use: Java's heap is 256 MB, the rest is code, stacks and Rhino's own data.
 pub const MEMORY_LIMIT: usize = 768 << 20;
-/// CPU time one sandbox process may use, all threads together. The scanner kills it after 20 s of wall time; this is
-/// the wall behind that timer.
+/// CPU time one sandbox process may use, all threads together. The scanner kills it after 20 s of wall time (a
+/// TypeScript rewrite after 60 s); this is the wall behind that timer.
 pub const CPU_LIMIT: Duration = Duration::from_secs(60);
 
 /// The AppContainer the sandbox runs in. Windows keeps it, and its folder, until it is deleted.

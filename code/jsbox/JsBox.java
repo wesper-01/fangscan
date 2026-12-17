@@ -39,8 +39,11 @@ import java.util.zip.InflaterInputStream;
 public class JsBox {
     static final int MAX_NOISE = 400, MAX_KNOWN = 2000, PER_RULE = 20, MAX_TEXT = 4000, MAX_CALLBACKS = 100, MAX_BYTES = 8 << 20;
     static final long BUDGET = 50_000_000; // interpreter instructions before the script is killed
-    /** The TypeScript converter is a big program itself, but it still gets an end: attacker input is what it reads. */
-    static final long CONVERT_BUDGET = 4_000_000_000L;
+    /**
+     * The TypeScript converter is a big program itself, but it still gets an end: attacker input is what it reads. This,
+     * not the clock, decides whether a script is converted, so a busy PC gets the same answer. About 10 s of its work.
+     */
+    static final long CONVERT_BUDGET = 1_000_000_000L;
     static final int STALL_MS = 3000; // no instruction counted for this long: stuck inside one built-in call
     /**
      * Rhino's names for Java. initSafeStandardObjects() leaves them out; a script that reaches for one is told it
@@ -311,7 +314,7 @@ public class JsBox {
         converting = true;
         Thread t = new Thread(null, () -> {
             try (Context cx = factory.enterContext()) {
-                budget = CONVERT_BUDGET; // fangscan's 20 s limit and the job object's memory limit still apply too
+                budget = CONVERT_BUDGET; // fangscan's 60 s limit and the job object's memory limit stay behind it
                 cx.setInterpretedMode(true);
                 cx.setInstructionObserverThreshold(100_000);
                 cx.setLanguageVersion(Context.VERSION_ES6);
@@ -319,14 +322,14 @@ public class JsBox {
                 ScriptableObject g = cx.initSafeStandardObjects();
                 cx.evaluateString(g, converter, "converter", 1, null);
                 // Only now: parsing the converter counts no instructions for seconds on a busy PC, and nothing of the
-                // sample has been read yet. fangscan's 20 s limit covers that part.
+                // sample has been read yet. fangscan's 60 s limit covers that part.
                 watchdog();
                 g.put("source", g, src);
                 g.put("here", g, "file:///" + profile.get("scriptfullname").toString().replace('\\', '/'));
                 out.print(Context.toString(cx.evaluateString(g, CONVERT, "convert", 1, null)));
                 out.flush();
             } catch (Throwable e) { // out of budget, or the script crashed the converter
-                System.exit(3); // half a conversion is no use; fangscan sees the failure and keeps the original
+                System.exit(budget < 0 ? 4 : 3); // half a conversion is no use; fangscan sees why and keeps the original
             }
         }, "convert", 64 << 20); // deeply nested code needs a deep stack
         t.start();
