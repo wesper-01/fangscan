@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, Once, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long code may be held up. Judging takes a few milliseconds; starting the process, some 20.
@@ -173,6 +173,7 @@ const NO_SUCH_THING: Result = 0x8000_4002_u32 as Result;
 const NO_SUCH_CLASS: Result = 0x8004_0111_u32 as Result;
 const NOT_AS_A_PART: Result = 0x8004_0110_u32 as Result;
 const NO_MEMORY: Result = 0x8007_000e_u32 as Result;
+const FAILURE: Result = 0x8000_4005_u32 as Result; // E_FAIL
 
 #[repr(C)]
 #[derive(PartialEq, Clone, Copy)]
@@ -287,13 +288,17 @@ static THE_PROVIDER: Object<ProviderTable> = Object(&PROVIDER_TABLE);
 static THE_FACTORY: Object<FactoryTable> = Object(&FACTORY_TABLE);
 
 extern "system" fn one(_: *mut c_void) -> u32 {
+    // This callback only returns the lifetime pin for our static COM objects.
     1
 }
 
 extern "system" fn lock(_: *mut c_void, _: i32) -> Result {
+    // No server lock is needed: the DLL reports S_FALSE from DllCanUnloadNow.
     OK
 }
 
+// CloseSession has no state to release: provider/factory objects are static and the
+// shield helper is shared for the lifetime of the hosting process.
 extern "system" fn close(_: *mut c_void, _: u64) {}
 
 /// SAFETY: `wanted` and `out` come from Windows, and are checked for null.
@@ -309,59 +314,153 @@ unsafe fn give(wanted: *const Guid, is: Guid, object: *const c_void, out: *mut *
 }
 
 unsafe extern "system" fn query_provider(_: *mut c_void, wanted: *const Guid, out: *mut *mut c_void) -> Result {
-    unsafe { give(wanted, PROVIDER, (&raw const THE_PROVIDER).cast(), out) }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if !out.is_null() {
+            *out = null_mut();
+        }
+        test_panic(1);
+        give(wanted, PROVIDER, (&raw const THE_PROVIDER).cast(), out)
+    })) {
+        Ok(result) => result,
+        Err(_) => FAILURE,
+    }
 }
 
 unsafe extern "system" fn query_factory(_: *mut c_void, wanted: *const Guid, out: *mut *mut c_void) -> Result {
-    unsafe { give(wanted, FACTORY, (&raw const THE_FACTORY).cast(), out) }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if !out.is_null() {
+            *out = null_mut();
+        }
+        test_panic(2);
+        give(wanted, FACTORY, (&raw const THE_FACTORY).cast(), out)
+    })) {
+        Ok(result) => result,
+        Err(_) => FAILURE,
+    }
 }
 
 unsafe extern "system" fn create(_: *mut c_void, outer: *mut c_void, wanted: *const Guid, out: *mut *mut c_void) -> Result {
-    if outer.is_null() { unsafe { give(wanted, PROVIDER, (&raw const THE_PROVIDER).cast(), out) } } else { NOT_AS_A_PART }
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if out.is_null() {
+            return BAD_POINTER;
+        }
+        *out = null_mut();
+        test_panic(3);
+        if outer.is_null() { give(wanted, PROVIDER, (&raw const THE_PROVIDER).cast(), out) } else { NOT_AS_A_PART }
+    })) {
+        Ok(result) => result,
+        Err(_) => FAILURE,
+    }
 }
 
 unsafe extern "system" fn name(_: *mut c_void, out: *mut *mut u16) -> Result {
-    let text: Vec<u16> = "fangscan\0".encode_utf16().collect();
-    // SAFETY: the memory is asked for in the right size, and checked.
-    unsafe {
-        let place = CoTaskMemAlloc(text.len() * 2).cast::<u16>();
-        if out.is_null() || place.is_null() {
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if out.is_null() {
+            return BAD_POINTER;
+        }
+        *out = null_mut();
+        test_panic(4);
+        let text: Vec<u16> = "fangscan\0".encode_utf16().collect();
+        // SAFETY: the requested allocation is exactly the number of UTF-16 bytes copied.
+        let place = CoTaskMemAlloc(text.len() * std::mem::size_of::<u16>()).cast::<u16>();
+        if place.is_null() {
             return NO_MEMORY;
         }
         std::ptr::copy_nonoverlapping(text.as_ptr(), place, text.len());
         *out = place;
+        OK
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            // SAFETY: this is only written when the caller supplied a non-null output pointer;
+            // the callback initializes it before reaching any operation that can panic.
+            unsafe {
+                if !out.is_null() {
+                    *out = null_mut();
+                }
+            }
+            FAILURE
+        }
     }
-    OK
 }
 
 /// Windows asks: is this malware?
 unsafe extern "system" fn scan(_: *mut c_void, stream: *const Stream, result: *mut i32) -> Result {
-    static QUIET: Once = Once::new();
-    if stream.is_null() || result.is_null() {
-        return BAD_POINTER;
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if result.is_null() {
+            return BAD_POINTER;
+        }
+        *result = NOTHING_FOUND;
+        if stream.is_null() {
+            return BAD_POINTER;
+        }
+        test_panic(5);
+        // SAFETY: null was checked. The caller must provide a valid COM stream and vtable.
+        let found = judge(&*stream);
+        *result = if found == Some(true) { MALWARE } else { NOTHING_FOUND };
+        OK
+    })) {
+        Ok(status) => status,
+        Err(_) => {
+            // Preserve the shield's documented fail-open policy: inability to judge is
+            // S_OK + AMSI_RESULT_NOT_DETECTED, not an assertion that inspection succeeded.
+            unsafe {
+                if !result.is_null() {
+                    *result = NOTHING_FOUND;
+                }
+            }
+            OK
+        }
     }
-    // A mistake in here must never end the program, nor write into its window.
-    QUIET.call_once(|| std::panic::set_hook(Box::new(|_| {})));
-    // SAFETY: checked above.
-    let found = catch_unwind(AssertUnwindSafe(|| judge(unsafe { &*stream }))).ok().flatten();
-    unsafe { *result = if found == Some(true) { MALWARE } else { NOTHING_FOUND } };
-    OK
 }
 
 /// SAFETY: called by Windows, with pointers that are valid or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllGetClassObject(class: *const Guid, wanted: *const Guid, out: *mut *mut c_void) -> Result {
-    unsafe {
+    match catch_unwind(AssertUnwindSafe(|| unsafe {
+        if !out.is_null() {
+            *out = null_mut();
+        }
+        test_panic(6);
         if class.is_null() || *class != OURS {
             return NO_SUCH_CLASS;
         }
         give(wanted, FACTORY, (&raw const THE_FACTORY).cast(), out)
+    })) {
+        Ok(result) => result,
+        Err(_) => {
+            unsafe {
+                if !out.is_null() {
+                    *out = null_mut();
+                }
+            }
+            FAILURE
+        }
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn DllCanUnloadNow() -> Result {
+    // Genuinely trivial callback: it has no fallible or panic-capable operations.
     1 // no: there may be a thread running
+}
+
+#[cfg(test)]
+thread_local! {
+    static PANIC_CALLBACK: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn test_panic(callback: u8) {
+    #[cfg(test)]
+    PANIC_CALLBACK.with(|requested| {
+        if requested.get() == callback {
+            requested.set(0);
+            panic!("injected panic at COM boundary");
+        }
+    });
+    #[cfg(not(test))]
+    let _ = callback;
 }
 
 #[link(name = "kernel32")]
@@ -378,6 +477,11 @@ unsafe extern "system" {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ptr::null;
+
+    fn panic_at(callback: u8) {
+        PANIC_CALLBACK.with(|requested| requested.set(callback));
+    }
 
     #[test]
     fn knows_orders_in_disguise() {
@@ -396,5 +500,58 @@ mod tests {
         assert_eq!(concerns_us("DotNet", "PowerShell.exe"), Some(true));
         assert_eq!(concerns_us("DotNet", "game.exe"), None);
         assert_eq!(concerns_us("VBScript", "wscript.exe"), None);
+    }
+
+    #[test]
+    fn class_factory_boundary_contains_panics_and_clears_output() {
+        let mut out = 1usize as *mut c_void;
+        panic_at(6);
+        assert_eq!(unsafe { DllGetClassObject(&OURS, &FACTORY, &mut out) }, FAILURE);
+        assert!(out.is_null());
+
+        out = 1usize as *mut c_void;
+        assert_eq!(unsafe { DllGetClassObject(&Guid(9, 0, 0, [0; 8]), &FACTORY, &mut out) }, NO_SUCH_CLASS);
+        assert!(out.is_null());
+    }
+
+    #[test]
+    fn query_and_create_boundaries_contain_panics_and_clear_output() {
+        let mut out = 1usize as *mut c_void;
+        panic_at(1);
+        assert_eq!(unsafe { query_provider(null_mut(), &PROVIDER, &mut out) }, FAILURE);
+        assert!(out.is_null());
+
+        out = 1usize as *mut c_void;
+        panic_at(2);
+        assert_eq!(unsafe { query_factory(null_mut(), &FACTORY, &mut out) }, FAILURE);
+        assert!(out.is_null());
+
+        out = 1usize as *mut c_void;
+        panic_at(3);
+        assert_eq!(unsafe { create(null_mut(), null_mut(), &PROVIDER, &mut out) }, FAILURE);
+        assert!(out.is_null());
+        assert_eq!(unsafe { create(null_mut(), 1usize as *mut c_void, &PROVIDER, &mut out) }, NOT_AS_A_PART);
+        assert!(out.is_null());
+    }
+
+    #[test]
+    fn name_boundary_contains_panics_and_initializes_output() {
+        let mut out = 1usize as *mut u16;
+        panic_at(4);
+        assert_eq!(unsafe { name(null_mut(), &mut out) }, FAILURE);
+        assert!(out.is_null());
+        assert_eq!(unsafe { name(null_mut(), null_mut()) }, BAD_POINTER);
+    }
+
+    #[test]
+    fn scan_boundary_preserves_fail_open_panic_result() {
+        let mut result = MALWARE;
+        let stream = Stream { table: null() };
+        panic_at(5);
+        assert_eq!(unsafe { scan(null_mut(), &stream, &mut result) }, OK);
+        assert_eq!(result, NOTHING_FOUND);
+        result = 0x1234;
+        assert_eq!(unsafe { scan(null_mut(), null(), &mut result) }, BAD_POINTER);
+        assert_eq!(result, NOTHING_FOUND);
     }
 }
