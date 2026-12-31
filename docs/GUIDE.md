@@ -21,7 +21,8 @@ The window uses the browser you already have: Edge, Chrome, Brave or Vivaldi as 
 - To check something yourself, drop files on the window, or choose files or a folder. Dropped files are copied first, so only the copy is checked.
 - The meter shows the most serious file still waiting for your decision. For each one you can **Quarantine** it, which you can undo, or say **I trust this file**.
 - Closing the window keeps fangscan watching. The icon turns red while a file needs you, and gray while watching is paused. Right-click it to scan, pause or quit.
-- fangscan warns you; it can't stop a program you start. Turn on **Lock away dangerous files for me** to have new ones quarantined as soon as they are found.
+- Turn on **Lock away dangerous files for me** to quarantine new dangerous files automatically when the scanner checks them directly. For archives, disk images and documents inspected by the parser worker, you decide whether to quarantine the file.
+- Worker scans always show **not fully checked**. FangScan shows what the worker found, but cannot independently confirm that it inspected everything. If nothing is flagged, a scan that used the worker exits with code 3.
 - A file fangscan could not fully check, such as a damaged archive, a file it couldn't read or a script whose sandbox run timed out, is never called clean. The app, the command line and the HTML report list these as "not fully checked".
 
 ### What the labels mean

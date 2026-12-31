@@ -35,6 +35,8 @@ const MAX_ITEMS: usize = 2000;
 const MAX_DEPTH: usize = 5;
 /// The highest weight fangscan gives one reason.
 const MAX_WEIGHT: u64 = 20;
+/// Added by the parent: a valid worker response cannot prove that worker-side inspection completed.
+pub const UNVERIFIED: &str = "partially scanned: parser-worker coverage could not be independently verified";
 /// A worker's committed memory: archives are unpacked up to 512 MB in all, 64 MB per file, plus the decompressors' tables.
 const MEMORY: usize = 2 << 30;
 /// A worker's CPU time per process, and the wall time one file may take.
@@ -169,6 +171,9 @@ fn fault(path: &Path) -> Option<String> {
             Some(format!(r#"{{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{{"path":{},"touched":["made up"]}}]}}"#, json_str(&path.display().to_string())))
         }
         "clean" => Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#.into()),
+        "complete" => {
+            Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[],"complete":true,"stages":{"archive":true,"documents":true,"members":true}}"#.into())
+        }
         _ => None,
     }
 }
@@ -273,7 +278,7 @@ pub fn check(worker: &mut Option<Worker>, path: &Path, sandbox: bool, unpack: bo
             bytes.fetch_add(answer.bytes, Relaxed);
             SANDBOX_RUNS.fetch_add(answer.runs, Relaxed);
             SANDBOX_PEAK.fetch_max(answer.peak, Relaxed);
-            answer.findings
+            unverified(path, answer.findings)
         }
         Err(why) => {
             *worker = None; // killed with its job
@@ -282,6 +287,19 @@ pub fn check(worker: &mut Option<Worker>, path: &Path, sandbox: bool, unpack: bo
             vec![f]
         }
     }
+}
+
+/// Preserve worker observations, but never let a successful IPC response establish complete coverage.
+fn unverified(path: &Path, mut findings: Vec<Finding>) -> Vec<Finding> {
+    if findings.is_empty() {
+        findings.push(Finding { path: path.to_path_buf(), ..Finding::default() });
+    }
+    for finding in &mut findings {
+        // The dashboard uses the first issue as the primary status. Only the parent sets this one.
+        finding.unchecked.retain(|why| why != UNVERIFIED);
+        finding.unchecked.insert(0, UNVERIFIED.into());
+    }
+    findings
 }
 
 fn ask(worker: &mut Option<Worker>, request: &Request) -> Result<Answer, String> {
@@ -618,6 +636,31 @@ mod tests {
             assert!(Answer::read(&bad, &path).is_err(), "accepted: {}", bad.chars().take(200).collect::<String>());
         }
         assert!(Answer::read(&wrap(&format!(r#"{{"path":{shown}}}"#)), &path).is_ok());
+    }
+
+    #[test]
+    fn empty_worker_answer_and_forged_completion_remain_unverified() {
+        let path = PathBuf::from(r#"C:\samples\archive.zip"#);
+        let answer = r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[],"complete":true,"stages":{"archive":true,"documents":true,"members":true}}"#;
+        let parsed = Answer::read(answer, &path).unwrap();
+        let findings = unverified(&path, parsed.findings);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].path, path);
+        assert_eq!(findings[0].score, 0);
+        assert_eq!(findings[0].unchecked, vec![UNVERIFIED.to_string()]);
+    }
+
+    #[test]
+    fn worker_detections_keep_their_score_and_gain_unverified_coverage() {
+        let path = PathBuf::from(r#"C:\samples\archive.zip"#);
+        let mut finding =
+            Finding { path: path.clone(), inside: "invoice.js".into(), unchecked: vec!["unsupported: member".into(), UNVERIFIED.into()], ..Finding::default() };
+        finding.add(5, "runs commands", "T1059");
+        let findings = unverified(&path, vec![finding]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].score, 5);
+        assert_eq!(findings[0].reasons[0].1, "runs commands");
+        assert_eq!(findings[0].unchecked, [UNVERIFIED, "unsupported: member"]);
     }
 
     #[test]

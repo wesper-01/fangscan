@@ -85,6 +85,42 @@ fn fresh(test: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn ordinary_file_without_worker_inspection_keeps_its_clean_status() {
+    let dir = fresh("ordinary-clean");
+    let file = dir.join("notes.txt");
+    fs::write(&file, b"ordinary text, no worker required\n").unwrap();
+    let scan = scan(&dir, false);
+    assert_eq!(scan.code, 0, "{}", scan.text);
+    assert_eq!(scan.verdict(&file), "clean");
+    assert!(!scan.unchecked(&file), "{}", scan.text);
+}
+
+#[test]
+fn worker_claims_cannot_make_a_flagged_archive_clean() {
+    let dir = fresh("worker-empty");
+    // The debug worker discards the same detection that a normal scan reports below.
+    let sample = zip(&[("invoice.js", dropper().as_bytes())]);
+    let control = dir.join("control.zip");
+    fs::write(&control, &sample).unwrap();
+    let normal = scan(&control, true);
+    assert_eq!(normal.verdict(&control), "LIKELY MALWARE", "{}", normal.text);
+    assert_eq!(normal.code, 1, "{}", normal.text);
+    assert!(normal.unchecked(&control), "{}", normal.text);
+    if !cfg!(debug_assertions) {
+        return; // Release workers never inject faults.
+    }
+    for fault in ["clean", "complete"] {
+        let file = dir.join(format!("fangscan-worker-{fault}.zip"));
+        fs::write(&file, &sample).unwrap();
+        let result = scan(&file, true);
+        assert!(result.flagged.is_empty(), "{fault}: {}", result.text);
+        assert!(result.unchecked(&file), "{fault}: {}", result.text);
+        assert_eq!(result.code, 3, "{fault}: {}", result.text);
+        assert!(result.text.contains("parser-worker coverage could not be independently verified"), "{}", result.text);
+    }
+}
+
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in data {
@@ -289,6 +325,7 @@ fn archive_edge_cases() {
 
     let scan = scan(&dir, true);
     assert_eq!(scan.verdict(&dir.join("nested.zip")), "LIKELY MALWARE", "{}", scan.text);
+    assert!(scan.unchecked(&dir.join("nested.zip")), "worker detection must remain visible with incomplete coverage:\n{}", scan.text);
     assert!(scan.reasons(&dir.join("climb.zip")).contains("tries to unpack outside its folder"), "{}", scan.text);
     assert!(scan.reasons(&dir.join("deep.zip")).contains("more archives inside each other"), "{}", scan.text);
     assert!(scan.unchecked.iter().any(|(at, why)| at.contains("unsupported.zip > opaque.xyz") && why.starts_with("unsupported:")), "{}", scan.text);
@@ -332,7 +369,7 @@ fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
     let planted = PathBuf::from(std::env::var_os("USERPROFILE").unwrap()).join("fangscan-worker-escaped.txt");
     let _ = fs::remove_file(&planted);
     fs::write(dir.join("fangscan-worker-escape.zip"), zip(&[("readme.txt", b"hello")])).unwrap();
-    let faults = ["crash", "hog", "hang", "garbage", "huge", "deep", "elsewhere", "label", "clean"];
+    let faults = ["crash", "hog", "hang", "garbage", "huge", "deep", "elsewhere", "label"];
     for fault in faults {
         fs::write(dir.join(format!("fangscan-worker-{fault}.zip")), zip(&[("readme.txt", b"hello")])).unwrap();
     }
@@ -340,13 +377,11 @@ fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
     fs::write(dir.join("zz-after.zip"), zip(&[("invoice.js", dropper().as_bytes())])).unwrap();
     let started = std::time::Instant::now();
     let scan = scan_with(&dir, true, &[("FANGSCAN_WORKER_TIMEOUT", "10")]);
-    for fault in &faults[..faults.len() - 1] {
+    for fault in faults {
         let file = dir.join(format!("fangscan-worker-{fault}.zip"));
         assert!(scan.unchecked(&file), "{fault}: not reported as not fully checked:\n{}", scan.text);
         assert_eq!(scan.verdict(&file), "clean", "{fault}: {}", scan.text);
     }
-    // A worker that answers "nothing found" is believed: the worker can hide things; see docs/THREAT-MODEL.md.
-    assert!(!scan.unchecked(&dir.join("fangscan-worker-clean.zip")), "{}", scan.text);
     assert_eq!(scan.verdict(&dir.join("zz-after.zip")), "LIKELY MALWARE", "{}", scan.text);
     assert!(scan.text.contains("took longer than 10 s"), "{}", scan.text);
     // A worker taken over can't write to the user's files: its token is write-restricted (see contain::spawn_worker).

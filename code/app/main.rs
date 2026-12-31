@@ -226,6 +226,15 @@ fn read_hit(line: &str) -> Option<Hit> {
     Some(Hit { path: parts.next()?.into(), score: parts.next()?.parse().ok()?, json: parts.next()?.into() })
 }
 
+/// Only detections made by the scanner itself qualify for automatic quarantine.
+fn live_hit(line: &str, danger: &mut HashSet<String>) -> Option<Hit> {
+    let hit = read_hit(line.strip_prefix('!').or_else(|| line.strip_prefix('~'))?)?;
+    if line.starts_with('!') && hit.score >= MALWARE {
+        danger.insert(hit.path.clone());
+    }
+    Some(hit)
+}
+
 /// "time|files|dangerous|unsure|unchecked|title". Lines written before 0.4 have no "unchecked": it is then 0.
 fn read_history(line: &str) -> Option<([u64; 5], &str)> {
     let mut p = line.splitn(5, '|');
@@ -400,6 +409,7 @@ impl App {
             s.child = Some(child);
         }
         let (mut hits, mut files, mut unchecked, mut unsupported) = (Vec::new(), 0, Vec::new(), false);
+        let mut danger = HashSet::new();
         for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end();
@@ -410,7 +420,7 @@ impl App {
                 // The last file is still being checked while it is named.
                 (p.done, p.total, p.current) = (p.done.max(done.parse().unwrap_or(0)), total.parse().unwrap_or(0), name.into());
                 files = p.total;
-            } else if let Some(hit) = line.strip_prefix('!').and_then(read_hit) {
+            } else if let Some(hit) = live_hit(line, &mut danger) {
                 (p.found, p.worst) = (p.found + 1, p.worst.max(hit.score));
                 hits.push(hit);
             } else if let Some((at, why)) = line.strip_prefix('?').and_then(|l| l.split_once('|')) {
@@ -449,7 +459,6 @@ impl App {
         let count = |bad: bool| hits.iter().filter(|h| (h.score >= MALWARE) == bad).map(|h| &h.path).collect::<HashSet<_>>().len();
         let (bad, odd) = (count(true), count(false));
         let first = hits.iter().max_by_key(|h| h.score).map(|h| name_of(&h.path));
-        let danger: HashSet<String> = hits.iter().filter(|h| h.score >= MALWARE).map(|h| h.path.clone()).collect();
         // A finished scan knows better than an older one about the same files.
         // A split archive goes by the name of its first part, whichever one was new.
         let again = |h: &Hit| job.paths.iter().any(|p| Path::new(&h.path).starts_with(p)) || hits.iter().any(|new| new.path == h.path);
@@ -845,6 +854,17 @@ mod tests {
         let text = with_setting(text, "watch", "off");
         assert_eq!(text, "# watch = off\r\nwatch = off\r\n\r\nzip-depth=3\r\n");
         assert_eq!(setting(&with_setting(&text, "new", "1"), "new"), "1");
+    }
+
+    #[test]
+    fn worker_hits_are_visible_but_require_manual_quarantine() {
+        let mut danger = HashSet::new();
+        let hit = live_hit("~bundle.zip|20|{}", &mut danger).unwrap();
+        assert_eq!(hit.score, 20);
+        assert!(live_hit("!review.js|3|{}", &mut danger).is_some());
+        assert!(danger.is_empty());
+        assert!(live_hit("!danger.js|5|{}", &mut danger).is_some());
+        assert_eq!(danger, HashSet::from(["danger.js".to_string()]));
     }
 
     #[test]
