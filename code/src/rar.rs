@@ -8,14 +8,11 @@
 use crate::archive::{Fault, Source, clean, piece};
 use crate::decrypt;
 use crate::unrar::Unpacker;
-use std::fs::File;
-use std::io::{Read, Write};
-use std::os::windows::process::CommandExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::io::Write;
 use std::time::{Duration, Instant};
+
+/// The caller sends only bytes to the parent's fixed RAR reader, never a file path.
+type Tar = fn(&[u8], usize, Duration) -> Option<Vec<u8>>;
 
 pub struct Archive {
     pub items: Vec<Item>,
@@ -67,7 +64,6 @@ const MAX_HEADER: u64 = 2 << 20;
 const MAX_PACKED: u64 = 512 << 20;
 /// The most that is unpacked on the way to the files that are wanted.
 const MAX_SOLID: u64 = 1 << 30;
-const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Reads the list of files. `Fault::Locked` if even the names need a (different) password.
 pub fn read(source: &mut Source, password: Option<&str>) -> Result<Archive, Fault> {
@@ -405,7 +401,7 @@ type Known = Option<(Vec<u8>, (Vec<u8>, [u8; 16]))>;
 
 impl Archive {
     /// Whether the password opens file number `i`.
-    pub fn opens(&self, source: &mut Source, i: usize, password: &str, temp: &Path) -> bool {
+    pub fn opens(&self, source: &mut Source, i: usize, password: &str, tar: Tar) -> bool {
         let Some(lock) = &self.items[i].lock else { return false };
         if let Lock::New { check: Some(_), .. } = lock {
             return lock.key(password).is_some();
@@ -413,13 +409,13 @@ impl Archive {
         // It doesn't say, so only unpacking can tell.
         let (mut pick, mut opened) = (vec![false; self.items.len()], false);
         pick[i] = true;
-        self.unpack(source, &pick, Some(password), temp, Duration::from_secs(10), &mut |_, _| opened = true);
+        self.unpack(source, &pick, Some(password), tar, Duration::from_secs(10), &mut |_, _| opened = true);
         opened
     }
 
     /// Unpacks the files that `pick` chooses, in order, and hands over each one's number and contents. The ones it
-    /// doesn't choose are passed over, though in a solid archive they are still unpacked. `temp` is for tar.exe.
-    pub fn unpack(&self, source: &mut Source, pick: &[bool], password: Option<&str>, temp: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8])) {
+    /// doesn't choose are passed over, though in a solid archive they are still unpacked. `tar` handles older archives.
+    pub fn unpack(&self, source: &mut Source, pick: &[bool], password: Option<&str>, tar: Tar, time: Duration, each: &mut dyn FnMut(usize, &[u8])) {
         let last = pick.iter().rposition(|&p| p).map_or(0, |l| l + 1);
         let used: Vec<usize> = (0..last).filter(|&i| pick[i] || self.solid).collect();
         let mut each = |i: usize, data: &[u8]| {
@@ -432,10 +428,21 @@ impl Archive {
         if !self.old {
             self.unpack_new(source, &used, password, time, &mut each);
         } else {
-            if self.copy(source, &used, password, temp).is_some() {
-                self.run_tar(&used, temp, time, &mut each);
+            let Some(length) = used.iter().try_fold(0u64, |sum, &i| sum.checked_add(self.items[i].size)) else { return };
+            if length > MAX_PACKED {
+                return;
             }
-            let _ = std::fs::remove_file(temp);
+            let Some(copy) = self.copy(source, &used, password) else { return };
+            let Some(data) = tar(&copy, length as usize, time) else { return };
+            drop(copy);
+            let mut remaining = data.as_slice();
+            for &i in &used {
+                let Some((entry, rest)) = remaining.split_at_checked(self.items[i].size as usize) else { break };
+                if !each(i, entry) {
+                    break;
+                }
+                remaining = rest;
+            }
         }
     }
 
@@ -495,47 +502,12 @@ impl Archive {
         }
     }
 
-    fn run_tar(&self, used: &[usize], copy: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8]) -> bool) {
-        let Ok(copy) = File::open(copy) else { return };
-        let tar = std::env::var_os("SystemRoot").map_or("C:\\Windows".into(), std::path::PathBuf::from).join("System32").join("tar.exe");
-        let started = Command::new(tar)
-            .args(["-xOf", "-"])
-            .env_remove("FANGSCAN_PASSWORD") // tar reads an already decrypted copy
-            .creation_flags(NO_WINDOW)
-            .stdin(copy)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(mut child) = started else { return };
-        let mut from = child.stdout.take().unwrap();
-        let (child, done) = (Mutex::new(child), AtomicBool::new(false));
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let start = Instant::now();
-                while !done.load(Relaxed) && start.elapsed() < time {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                let _ = child.lock().unwrap().kill();
-            });
-            // It writes the files one after the other, so their sizes tell them apart.
-            for &i in used {
-                let mut data = Vec::new();
-                let size = self.items[i].size;
-                if size > MAX_PACKED || (&mut from).take(size).read_to_end(&mut data).is_err() || data.len() as u64 != size || !each(i, &data) {
-                    break;
-                }
-            }
-            done.store(true, Relaxed);
-        });
-        let _ = child.lock().unwrap().wait();
-    }
-
     /// Writes the archive again for tar.exe, with only the files in `used`, named after their number and unlocked.
-    fn copy(&self, source: &mut Source, used: &[usize], password: Option<&str>, to: &Path) -> Option<()> {
+    fn copy(&self, source: &mut Source, used: &[usize], password: Option<&str>) -> Option<Vec<u8>> {
         if used.iter().map(|&i| self.items[i].packed()).fold(0, u64::saturating_add) > MAX_PACKED {
             return None;
         }
-        let mut out = File::create(to).ok()?;
+        let mut out = Vec::new();
         out.write_all(OLD).ok()?;
         out.write_all(&old_header(&[0, 0, 0x73, if self.solid { 8 } else { 0 }, 0, 13, 0, 0, 0, 0, 0, 0, 0])).ok()?;
         let mut known = None;
@@ -558,7 +530,8 @@ impl Archive {
             out.write_all(&old_header(&h)).ok()?;
             out.write_all(&data).ok()?;
         }
-        out.write_all(&old_header(&[0, 0, 0x7b, 0, 0x40, 7, 0])).ok()
+        out.write_all(&old_header(&[0, 0, 0x7b, 0, 0x40, 7, 0])).ok()?;
+        Some(out)
     }
 }
 

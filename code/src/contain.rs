@@ -17,7 +17,7 @@ use std::ffi::{OsStr, c_void};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
@@ -68,8 +68,6 @@ const PROCESS_TIME: u32 = 0x2;
 const ACTIVE_PROCESS: u32 = 0x8;
 const PROCESS_MEMORY: u32 = 0x100;
 const JOB_MEMORY: u32 = 0x200;
-// Up to ten nested archive levels can each hold a tar process open while one JVM runs.
-const WORKER_PROCESSES: u32 = 12;
 const WORKER_JOB_MEMORY: usize = 3 << 30;
 const DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x400;
 const KILL_ON_JOB_CLOSE: u32 = 0x2000;
@@ -158,14 +156,14 @@ unsafe impl Sync for Profile {}
 
 fn profile() -> io::Result<&'static Profile> {
     static PROFILE_: OnceLock<Result<Profile, String>> = OnceLock::new();
-    PROFILE_.get_or_init(make_profile).as_ref().map_err(|e| io::Error::other(e.clone()))
+    PROFILE_.get_or_init(|| make_profile(PROFILE)).as_ref().map_err(|e| io::Error::other(e.clone()))
 }
 
 /// Uses the profile as it is when its folder exists. CreateAppContainerProfile is called only when it does not: called
 /// while another scan is at work, it can rebuild the folder (seen when the caller's LOCALAPPDATA differs), deleting
 /// the samples that scan handed to its sandbox.
-fn make_profile() -> Result<Profile, String> {
-    let name = wide(OsStr::new(PROFILE));
+fn make_profile(name: &str) -> Result<Profile, String> {
+    let name = wide(OsStr::new(name));
     let mut sid = null_mut();
     // SAFETY: the name is NUL-terminated; the SID is kept for the life of the process.
     let hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut sid) };
@@ -333,20 +331,26 @@ unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
 /// Its working folder is the container's folder. Its environment contains a short PATH, SystemRoot,
 /// and LOCALAPPDATA, TEMP and TMP set to that folder (Windows requires LOCALAPPDATA).
 pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
-    start(program, args, memory, cpu, Some(profile()?))
+    start(program, args, memory, cpu, Some(profile()?), None)
 }
 
-/// Starts fangscan's parser worker in a job of its own: its memory and CPU time are capped, it dies with fangscan, and
-/// it inherits only its two pipes. Its token has no privileges and is write-restricted (both checked once it exists,
-/// before it runs): it can read what the user can, but write only where [`RESTRICTED`] (or Everyone) may, which the
-/// user's own files, folders and registry keys don't allow. (Low integrity would be the usual wall, but at low integrity Windows also
-/// denies everything granted to the JavaScript sandbox's AppContainer, so the worker could not start it.) It is NOT in an AppContainer: it reads the files being scanned as the user
-/// does, and starts the JavaScript sandbox (and tar.exe for RAR), so it may start processes; each has its own walls.
+/// The RAR reader gets a separate AppContainer without the JVM's grants.
+pub fn spawn_tar(archive: &File) -> io::Result<Contained> {
+    static TAR: OnceLock<Result<Profile, String>> = OnceLock::new();
+    let container = TAR.get_or_init(|| make_profile("fangscan.rar")).as_ref().map_err(|e| io::Error::other(e.clone()))?;
+    let root = std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("missing SystemRoot"))?;
+    let tar = Path::new(&root).join("System32").join("tar.exe");
+    // Only one helper runs per worker. Leave the parser its 2 GiB within the old 3 GiB combined process budget.
+    start(&tar, &[OsStr::new("-xOf"), OsStr::new("-")], 1 << 30, CPU_LIMIT, Some(container), Some(archive))
+}
+
+/// The parser keeps the user's read access and a write-restricted token. Both the job
+/// and the child process policy forbid it from launching processes, including helpers.
 pub fn spawn_worker(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
-    start(program, args, memory, cpu, None)
+    start(program, args, memory, cpu, None, None)
 }
 
-fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, container: Option<&Profile>) -> io::Result<Contained> {
+fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, container: Option<&Profile>, archive: Option<&File>) -> io::Result<Contained> {
     let job = job(memory, cpu, container.is_some())?;
     let mut line = Vec::new();
     for arg in std::iter::once(program.as_os_str()).chain(args.iter().copied()) {
@@ -365,11 +369,7 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     let system = Path::new(&root).join("System32");
     // Java's launcher and its DLL dependencies need a search path. Keep it to the executable's own directory and
     // Windows system binaries; never inherit the caller's PATH into the sandbox.
-    // A debug worker can run scripts from archives using the same JDK as the parent. Release
-    // builds use the packaged JVM by absolute path and need only System32 for tar.exe.
-    let java = if container.is_none() { crate::dev_sandbox().map(|(java, _)| java) } else { None };
-    let executable = if container.is_some() { Some(program) } else { java.as_deref() };
-    let path = match executable.and_then(Path::parent).filter(|parent| !parent.as_os_str().is_empty()) {
+    let path = match container.and_then(|_| program.parent()).filter(|parent| !parent.as_os_str().is_empty()) {
         Some(parent) => std::env::join_paths([parent, system.as_path()]),
         None => std::env::join_paths([system.as_path()]),
     }
@@ -404,9 +404,21 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     // TEMP and TMP to the worker's own scratch directory before processing any requests.
     let folder = container.map(|profile| wide(profile.folder.as_os_str()));
 
-    // The child's ends of its pipes are the only handles it inherits: the handle list names them, and nothing else
-    // fangscan opens is inheritable (std opens everything non-inheritable).
-    let (child_in, parent_in) = pipe(true)?;
+    // Allow exactly stdin and stdout. For RAR, stdin is a read-only duplicate of a private file.
+    let (child_in, parent_in) = if let Some(file) = archive {
+        // Windows tar needs seekable stdin for RAR4. Inherit only a read handle to the scanner's private copy.
+        let mut read = null_mut();
+        // FILE_GENERIC_READ, without write or delete access.
+        let current = -1isize as *mut c_void;
+        // SAFETY: both pseudo-handles refer to this process. The file is open and the output pointer is valid.
+        if unsafe { DuplicateHandle(current, file.as_raw_handle(), current, &mut read, 0x0012_0089, 1, 0) } == 0 {
+            return Err(failed("DuplicateHandle"));
+        }
+        (Handle(read), None)
+    } else {
+        let (read, write) = pipe(true)?;
+        (read, Some(write))
+    };
     let (parent_out, child_out) = pipe(false)?;
     let mut inherit = [child_in.0, child_out.0];
     let mut capabilities = SecurityCapabilities { sid: container.map_or(null_mut(), |p| p.sid), capabilities: null_mut(), count: 0, reserved: 0 };
@@ -437,8 +449,8 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
                     size_of::<SecurityCapabilities>(),
                     null_mut(),
                     null(),
-                ) != 0
-                    && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_CHILD_PROCESS_POLICY, (&raw mut policy).cast(), 4, null_mut(), null()) != 0)
+                ) != 0)
+            && UpdateProcThreadAttribute(attributes.0, 0, ATTRIBUTE_CHILD_PROCESS_POLICY, (&raw mut policy).cast(), 4, null_mut(), null()) != 0
     };
     if !set {
         return Err(failed("UpdateProcThreadAttribute"));
@@ -472,7 +484,7 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     let thread = Handle(info.thread);
     let contained = Contained {
         // SAFETY: each handle is a pipe end this function owns, and is given to exactly one File.
-        stdin: Some(unsafe { File::from_raw_handle(parent_in.take()) }),
+        stdin: parent_in.map(|handle| unsafe { File::from_raw_handle(handle.take()) }),
         stdout: Some(unsafe { File::from_raw_handle(parent_out.take()) }),
         process,
         job,
@@ -635,9 +647,8 @@ fn pipe(child_reads: bool) -> io::Result<(Handle, Handle)> {
     Ok((read, write))
 }
 
-/// `one`: the job holds only the process it was made for, with no access to the desktop. Without it (the worker), its
-/// children may run, and it has no UI limits: Windows will not nest a job (the JavaScript sandbox's) inside one that has them.
-fn job(memory: usize, cpu: Duration, one: bool) -> io::Result<Handle> {
+/// Every job allows one process. AppContainer helpers also have desktop restrictions.
+fn job(memory: usize, cpu: Duration, app_container: bool) -> io::Result<Handle> {
     // SAFETY: no name and no security attributes: a private job.
     let job = Handle(unsafe { CreateJobObjectW(null(), null()) });
     if job.0.is_null() {
@@ -646,10 +657,9 @@ fn job(memory: usize, cpu: Duration, one: bool) -> io::Result<Handle> {
     let mut limits = ExtendedLimits::default();
     limits.basic.flags = PROCESS_TIME | PROCESS_MEMORY | ACTIVE_PROCESS | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE;
     limits.basic.process_time = (cpu.as_nanos() / 100) as i64;
-    limits.basic.active_processes = if one { 1 } else { WORKER_PROCESSES };
+    limits.basic.active_processes = 1;
     limits.process_memory = memory;
-    if !one {
-        // Per-process limits alone multiply with every child. Include nested jobs in the worker's budget.
+    if !app_container {
         limits.basic.flags |= JOB_MEMORY;
         limits.job_memory = WORKER_JOB_MEMORY;
     }
@@ -657,7 +667,7 @@ fn job(memory: usize, cpu: Duration, one: bool) -> io::Result<Handle> {
     // SAFETY: each pointer is to the struct its class asks for, and lives for the call.
     let set = unsafe {
         SetInformationJobObject(job.0, EXTENDED_LIMITS, (&raw const limits).cast(), size_of::<ExtendedLimits>() as u32) != 0
-            && (!one || SetInformationJobObject(job.0, UI_RESTRICTIONS, (&raw const ui).cast(), 4) != 0)
+            && (!app_container || SetInformationJobObject(job.0, UI_RESTRICTIONS, (&raw const ui).cast(), 4) != 0)
     };
     if !set {
         return Err(failed("SetInformationJobObject"));
@@ -874,6 +884,7 @@ unsafe extern "system" {
     fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
     fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
     fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+    fn DuplicateHandle(source: *mut c_void, handle: *mut c_void, target: *mut c_void, copy: *mut *mut c_void, access: u32, inherit: i32, options: u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn CreateMutexW(attributes: *const c_void, owned: i32, name: *const u16) -> *mut c_void;
@@ -1060,6 +1071,13 @@ mod tests {
     }
 
     #[test]
+    fn worker_cannot_start_a_child() {
+        // The shell itself starts successfully. Its external child must fail.
+        assert_eq!(as_worker("cmd.exe", &["/d", "/c", "exit 0"]), 0);
+        assert_ne!(as_worker("cmd.exe", &["/d", "/c", "cmd.exe /d /c exit 0"]), 0);
+    }
+
+    #[test]
     fn worker_job_bounds_the_whole_process_tree() {
         let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
         let run = spawn_worker(&cmd, &[OsStr::new("/d"), OsStr::new("/k")], 256 << 20, Duration::from_secs(20)).unwrap();
@@ -1069,7 +1087,7 @@ mod tests {
         assert_ne!(ok, 0);
         let required = ACTIVE_PROCESS | PROCESS_MEMORY | JOB_MEMORY | KILL_ON_JOB_CLOSE;
         assert_eq!(limits.basic.flags & required, required);
-        assert_eq!(limits.basic.active_processes, 12);
+        assert_eq!(limits.basic.active_processes, 1);
         assert_eq!(limits.process_memory, 256 << 20);
         assert_eq!(limits.job_memory, 3 << 30);
     }

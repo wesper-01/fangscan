@@ -1408,12 +1408,11 @@ impl Unzip<'_> {
         };
         all.files = list.items.len();
         list.items.iter().filter(|i| i.size < u64::MAX).for_each(|i| all.inflated(&i.name, i.size, i.packed()));
-        let copy = self.dir.join("rar");
         // Tried on the smallest locked file, as some can only be tested by unpacking them.
         let smallest =
             (0..list.items.len()).filter(|&i| list.items[i].locked && list.items[i].whole && list.items[i].size > 0).min_by_key(|&i| list.items[i].size);
         if let Some(i) = smallest.filter(|_| password.is_none()) {
-            password = self.try_passwords(|p| list.opens(file, i, p, &copy).then_some(())).map(|_| self.passwords[0].clone());
+            password = self.try_passwords(|p| list.opens(file, i, p, worker::tar).then_some(())).map(|_| self.passwords[0].clone());
         }
         let guessed = password.is_some() && self.guessed();
         let mut room = self.budget;
@@ -1433,7 +1432,7 @@ impl Unzip<'_> {
         self.budget = room;
         let mut seen = vec![false; pick.len()];
         if pick.contains(&true) {
-            list.unpack(file, &pick, password.as_deref(), &copy, UNPACK_TIME, &mut |i, data| {
+            list.unpack(file, &pick, password.as_deref(), worker::tar, UNPACK_TIME, &mut |i, data| {
                 seen[i] = true;
                 let name = &list.items[i].name;
                 if name.to_ascii_lowercase().ends_with(".txt") {
@@ -2353,13 +2352,19 @@ fn slot() -> impl Drop {
 /// Runs a JS file in the JVM sandbox on one made-up machine (see JsBox) and returns its behaviour trace, one host
 /// API call per line. However the script ends, the trace says so.
 fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, String> {
-    let sandbox = sandbox().ok_or("JS sandbox not found")?;
     let _slot = slot();
-    // The sample goes to the sandbox down its stdin pipe, not as a file: nothing is written for it to read, and the
-    // low-integrity parser worker could not write into the sandbox's folder anyway.
     let sample = fs::metadata(path)
         .and_then(|m| if m.len() > 64 << 20 { Err(std::io::Error::other("larger than 64 MB")) } else { fs::read(path) })
         .map_err(|e| format!("can't hand the file to the sandbox: {e}"))?;
+    if worker::IS_WORKER.load(Relaxed) {
+        return worker::javascript(&sample, file_name, profile);
+    }
+    run_js(sample, file_name, profile, Instant::now() + worker::TIMEOUT)
+}
+
+/// The parent already holds a slot for the worker. Taking a second one here could deadlock a full scan.
+fn run_js(sample: Vec<u8>, file_name: &str, profile: &str, until: Instant) -> Result<String, String> {
+    let sandbox = sandbox().ok_or("JS sandbox not found")?;
     // -XX:-UsePerfData, ErrorFile=NUL: no hsperfdata or crash files. java.security.manager=allow: Java 18-23 accept one too.
     let options =
         ["-Xmx256m", "-Xss4m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-XX:ErrorFile=NUL", "-Djava.security.manager=allow", "-cp"];
@@ -2375,14 +2380,13 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
     let writer = thread::spawn(move || {
         let _ = writeln!(stdin, "{}", sample.len()).and_then(|_| stdin.write_all(&sample)).and_then(|_| stdin.write_all(patterns.as_bytes()));
     });
-    let mut stdout = contained.stdout.take().ok_or("no pipe from java")?;
+    let stdout = contained.stdout.take().ok_or("no pipe from java")?;
     // Read on another thread so a chatty script can't fill the pipe and stall until the timeout.
     let reader = thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = stdout.read_to_end(&mut out);
-        out
+        stdout.take((MAX_ENTRY + 1) as u64).read_to_end(&mut out).map(|_| out)
     });
-    let deadline = Instant::now() + if profile == "convert" { CONVERT_TIMEOUT } else { SANDBOX_TIMEOUT };
+    let deadline = until.min(Instant::now() + if profile == "convert" { CONVERT_TIMEOUT } else { SANDBOX_TIMEOUT });
     let status = loop {
         if let Some(code) = contained.try_wait().map_err(|e| e.to_string())? {
             break Some(code);
@@ -2400,7 +2404,11 @@ fn detonate(path: &Path, file_name: &str, profile: &str) -> Result<String, Strin
     SANDBOX_RUNS.fetch_add(1, Relaxed);
     drop(contained);
     let _ = writer.join();
-    let mut trace = String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned();
+    let output = reader.join().map_err(|_| "sandbox reader stopped")?.map_err(|e| e.to_string())?;
+    if output.len() > MAX_ENTRY {
+        return Err("sandbox output exceeded 64 MB".into());
+    }
+    let mut trace = String::from_utf8_lossy(&output).into_owned();
     if profile == "convert" {
         // Half a conversion, none, or one cut off by a limit, is no use: the caller keeps the original.
         return match status {

@@ -166,6 +166,57 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+/// A single stored RAR4 member, built without an external archiver.
+fn rar4(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = b"Rar!\x1a\x07\x00".to_vec();
+    let mut header = |mut bytes: Vec<u8>| {
+        let crc = crc32(&bytes[2..]) as u16;
+        bytes[..2].copy_from_slice(&crc.to_le_bytes());
+        out.extend(bytes);
+    };
+    header(vec![0, 0, 0x73, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0]);
+    let mut file = vec![0, 0, 0x74, 0, 0x80];
+    file.extend(((32 + name.len()) as u16).to_le_bytes());
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend((data.len() as u32).to_le_bytes());
+    file.push(2);
+    file.extend(crc32(data).to_le_bytes());
+    file.extend([0, 0, 0x21, 0, 20, 0x30]);
+    file.extend((name.len() as u16).to_le_bytes());
+    file.extend(0x20u32.to_le_bytes());
+    file.extend(name.as_bytes());
+    header(file);
+    out.extend(data);
+    let mut end = [0, 0, 0x7b, 0, 0x40, 7, 0];
+    let crc = crc32(&end[2..]) as u16;
+    end[..2].copy_from_slice(&crc.to_le_bytes());
+    out.extend(end);
+    out
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn actual_parser_worker_is_denied_child_creation() {
+    let dir = fresh("worker-child");
+    let file = dir.join("fangscan-worker-child.zip");
+    fs::write(&file, zip(&[("notes.txt", b"hello")])).unwrap();
+    let result = scan(&dir, false);
+    assert_eq!(result.code, 3, "{}", result.text);
+    assert!(result.text.contains("parser-worker coverage"), "{}", result.text);
+}
+
+#[test]
+fn archived_script_uses_both_parent_helpers() {
+    let dir = fresh("parent-helpers");
+    let file = dir.join("bundle.rar");
+    fs::write(&file, rar4("invoice.js", dropper().as_bytes())).unwrap();
+    let result = scan(&dir, true);
+    assert_eq!(result.verdict(&file), "LIKELY MALWARE", "{}", result.text);
+    assert!(result.text.contains("JavaScript sandbox:"), "{}", result.text);
+    assert!(result.unchecked(&file), "{}", result.text);
+    assert_eq!(result.code, 1, "{}", result.text);
+}
+
 /// A ZIP with stored (uncompressed) entries, written by hand so the test needs no tool.
 fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let (mut out, mut central) = (Vec::new(), Vec::new());

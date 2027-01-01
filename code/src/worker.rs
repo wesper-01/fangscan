@@ -8,7 +8,8 @@
 //! is reported as not fully checked, and the next file gets a new worker. The answer is not trusted: its size, its shape
 //! and every value in it are checked, scores are recomputed, and labels must be ones fangscan itself uses.
 //!
-//! Each line starts with a decimal request number and a tab, followed by one UTF-8 JSON object (version 1):
+//! The request and final answer use a decimal request number, a tab and one UTF-8 JSON object (version 1).
+//! Between them, helpers.rs handles bounded binary exchanges for JavaScript and RAR4.
 //!   request: {"v":1,"path":"...","sandbox":true,"unpack":true,"big":false,"asked":false}
 //!   answer:  {"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{"path":"...","inside":"...","reasons":[[3,"why","T1027"]],
 //!            "evidence":[],"chain":[["step","line"]],"triggers":[],"indicators":[],"network":[],"touched":[],"unchecked":[]}]}
@@ -16,7 +17,7 @@
 //! The worker runs with a write-restricted token (contain.rs), checked before it starts: it can read what the user can,
 //! as it must read the files being scanned, but write only where the RESTRICTED, logon or Everyone SIDs are allowed,
 //! such as its own scratch folder. It is not an AppContainer, and it can still read the user's files, use the network
-//! and start processes. It contains crashes, hangs, memory exhaustion and most writes; a parser bug exploited to run
+//! but it cannot start child processes. It contains crashes, hangs, memory exhaustion and most writes; a parser bug exploited to run
 //! code still gets that much (docs/THREAT-MODEL.md, "Isolation gaps").
 
 use super::*;
@@ -41,7 +42,11 @@ pub const UNVERIFIED: &str = "partially scanned: parser-worker coverage could no
 const MEMORY: usize = 2 << 30;
 /// A worker's CPU time per process, and the wall time one file may take.
 const CPU: Duration = Duration::from_secs(900);
-const TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(300);
+
+mod helpers;
+pub use helpers::{javascript, tar};
+static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Set in a worker process.
 pub static IS_WORKER: AtomicBool = AtomicBool::new(false);
@@ -65,17 +70,18 @@ pub fn serve() {
             env::set_var("TMP", &dir);
         }
     }
-    let mut input = std::io::stdin().lock();
-    let mut out = std::io::stdout().lock();
+    let input = std::io::stdin();
+    let mut out = std::io::stdout();
     loop {
         let mut line = String::new();
-        match (&mut input).take(MAX_REQUEST as u64 + 1).read_line(&mut line) {
+        match input.lock().take(MAX_REQUEST as u64 + 1).read_line(&mut line) {
             Ok(n) if n > 0 && n <= MAX_REQUEST && line.ends_with('\n') => {}
             _ => return, // the scanner closed the pipe, or sent something no scanner sends
         }
         let Some((id, body)) = line.split_once('\t') else { return };
         let Ok(id) = id.parse::<u64>() else { return };
         let Some(request) = Request::read(body) else { return };
+        REQUEST_ID.store(id, Relaxed);
         let answer = answer(&request);
         // Simulate an otherwise valid response left over from a previous request.
         #[cfg(debug_assertions)]
@@ -127,7 +133,7 @@ fn answer(request: &Request) -> String {
     ASKED_NOW.store(request.asked, Relaxed);
     let runs = SANDBOX_RUNS.load(Relaxed);
     let bytes = AtomicU64::new(0);
-    let findings = super::check(&request.path, request.sandbox && sandbox().is_some(), request.unpack, &bytes);
+    let findings = super::check(&request.path, request.sandbox, request.unpack, &bytes);
     #[cfg(debug_assertions)]
     if let Some(fault) = fault(&request.path) {
         return fault;
@@ -149,6 +155,15 @@ fn fault(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let fault = name.strip_prefix("fangscan-worker-")?.split('.').next()?;
     match fault {
+        "child" => {
+            // Exercise the actual parser token and job. Only an explicit Windows denial counts.
+            let shell = PathBuf::from(env::var_os("SystemRoot")?).join("System32").join("cmd.exe");
+            let attempt = std::process::Command::new(shell).args(["/d", "/c", "exit 0"]).status();
+            if !matches!(attempt, Err(ref error) if matches!(error.raw_os_error(), Some(5 | 367))) {
+                std::process::abort();
+            }
+            Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#.into())
+        }
         "crash" => std::process::abort(),
         // Takes memory until the job refuses it: Rust then aborts the process.
         "hog" => {
@@ -230,7 +245,7 @@ fn finding(f: &Finding) -> String {
 pub struct Worker {
     run: contain::Contained,
     sequence: u64,
-    requests: SyncSender<String>,
+    requests: SyncSender<(String, Instant, bool)>,
     answers: Receiver<Result<String, &'static str>>,
     _scratch: TempDir, // last, so it is removed after the worker is gone
 }
@@ -252,24 +267,12 @@ impl Worker {
         let output = run.stdout.take().ok_or_else(|| std::io::Error::other("no pipe from the worker"))?;
         // One request at a time. A worker flooding stdout cannot queue replies in the scanner.
         // Keep both pipe operations off the scan thread: a worker may stop reading stdin too.
-        let (requests, pending) = mpsc::sync_channel::<String>(1);
+        let (requests, pending) = mpsc::sync_channel::<(String, Instant, bool)>(1);
         let (send, answers) = mpsc::sync_channel(0);
         thread::spawn(move || {
             let mut output = BufReader::new(output);
-            for request in pending {
-                if writeln!(input, "{request}").and_then(|_| input.flush()).is_err() {
-                    return;
-                }
-                let mut line = String::new();
-                let answer = match (&mut output).take(MAX_ANSWER as u64 + 1).read_line(&mut line) {
-                    Ok(0) => return,
-                    Ok(_) if line.len() > MAX_ANSWER || !line.ends_with('\n') => Err("sent an answer that is too long"),
-                    // The scanner hasn't sent another request. Any bytes already buffered
-                    // after the newline cannot belong to a subsequent inspection.
-                    Ok(_) if !output.buffer().is_empty() => Err("sent unsolicited data after the answer"),
-                    Ok(_) => Ok(line),
-                    Err(_) => Err("sent an answer that is not text"),
-                };
+            for (request, deadline, sandbox) in pending {
+                let answer = helpers::exchange(&mut input, &mut output, &request, deadline, sandbox);
                 let stop = answer.is_err();
                 if send.send(answer).is_err() || stop {
                     return;
@@ -288,8 +291,7 @@ pub fn check(worker: &mut Option<Worker>, path: &Path, sandbox: bool, unpack: bo
     match ask(worker, &request) {
         Ok(answer) => {
             bytes.fetch_add(answer.bytes, Relaxed);
-            SANDBOX_RUNS.fetch_add(answer.runs, Relaxed);
-            SANDBOX_PEAK.fetch_max(answer.peak, Relaxed);
+            // The parent now counts actual JVM runs and their memory use itself.
             unverified(path, answer.findings)
         }
         Err(why) => {
@@ -325,7 +327,7 @@ fn ask(worker: &mut Option<Worker>, request: &Request) -> Result<Answer, String>
     if request_line.len() >= MAX_REQUEST {
         return Err("could not take a request that long".into());
     }
-    w.requests.try_send(request_line).map_err(|_| "could not take a request")?;
+    w.requests.try_send((request_line, Instant::now() + timeout(), request.sandbox)).map_err(|_| "could not take a request")?;
     let line = match w.answers.recv_timeout(timeout()) {
         Ok(answer) => answer?,
         Err(RecvTimeoutError::Timeout) => return Err(format!("took longer than {} s and was stopped", timeout().as_secs())),
@@ -359,7 +361,9 @@ fn timeout() -> Duration {
 
 struct Answer {
     bytes: u64,
+    #[cfg(test)]
     runs: usize,
+    #[cfg(test)]
     peak: u64,
     findings: Vec<Finding>,
 }
@@ -371,14 +375,23 @@ impl Answer {
             return Err("unknown version".into());
         }
         let int = |key| json.get(key).and_then(Json::int).ok_or(format!("no {key}"));
-        let (bytes, runs, peak) = (int("bytes")?, int("runs")?, int("peak")?);
+        let bytes = int("bytes")?;
+        // Keep validating v1 statistics, but count JVM activity in the scanner.
+        let (_runs, _peak) = (int("runs")?, int("peak")?);
         // The files a finding may be about: the one asked about, or another part of the same split archive.
         let parts = archive::parts(asked);
         let mut findings = Vec::new();
         for item in json.get("findings").and_then(Json::list).ok_or("no findings")? {
             findings.push(read_finding(item, asked, &parts)?);
         }
-        Ok(Answer { bytes, runs: runs as usize, peak, findings })
+        Ok(Answer {
+            bytes,
+            #[cfg(test)]
+            runs: _runs as usize,
+            #[cfg(test)]
+            peak: _peak,
+            findings,
+        })
     }
 }
 

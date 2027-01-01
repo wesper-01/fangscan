@@ -346,7 +346,7 @@ mod tests {
                 } else {
                     let list = crate::rar::read(&mut file, None)?;
                     let mut seen = 0;
-                    list.unpack(&mut file, &vec![true; list.items.len()], None, &path, std::time::Duration::from_secs(5), &mut |_, _| seen += 1);
+                    list.unpack(&mut file, &vec![true; list.items.len()], None, crate::worker::tar, std::time::Duration::from_secs(5), &mut |_, _| seen += 1);
                     Ok(seen)
                 }
             };
