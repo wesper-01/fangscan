@@ -65,7 +65,10 @@ fn scan_roots(roots: &[PathBuf], sandbox: bool, vars: &[(&str, &str)]) -> Scan {
 
 impl Scan {
     fn verdict(&self, path: &Path) -> &str {
-        self.flagged.get(&path.display().to_string()).map_or("clean", |f| f.0.as_str())
+        if let Some((verdict, _, _)) = self.flagged.get(&path.display().to_string()) {
+            return verdict;
+        }
+        if self.unchecked(path) { "not fully checked" } else { "clean" }
     }
 
     fn reasons(&self, path: &Path) -> String {
@@ -97,6 +100,36 @@ fn ordinary_file_without_worker_inspection_keeps_its_clean_status() {
 }
 
 #[test]
+fn mixed_scan_reports_unverified_archive_in_desktop_and_dashboard() {
+    let dir = fresh("mixed-coverage");
+    let ordinary = dir.join("notes.txt");
+    let archive = dir.join("bundle.zip");
+    let report = dir.with_extension("html");
+    fs::write(&ordinary, b"ordinary text").unwrap();
+    fs::write(&archive, zip(&[("notes.txt", b"ordinary text")])).unwrap();
+
+    // Exercise a real worker even in release, where the injected empty replies are unavailable.
+    let output = Command::new(env!("CARGO_BIN_EXE_fangscan"))
+        .arg("--live")
+        .arg("--html")
+        .arg(&report)
+        .arg(&dir)
+        .env("LOCALAPPDATA", dir.with_extension("home"))
+        .output()
+        .unwrap();
+    let live = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(3), "{live}");
+    let issues: Vec<_> = live.lines().filter(|line| line.starts_with('?')).collect();
+    assert_eq!(issues.len(), 1, "{live}");
+    assert!(issues[0].starts_with(&format!("?{}|partially scanned: parser-worker coverage", archive.display())), "{live}");
+
+    let html = fs::read_to_string(report).unwrap();
+    assert!(html.contains(r#""findings":[],"unchecked":[["#));
+    assert!(html.contains(r#""complete":false,"fully_scanned_files":1"#));
+    assert!(html.contains(r#""partially_scanned":1"#));
+}
+
+#[test]
 fn worker_claims_cannot_make_a_flagged_archive_clean() {
     let dir = fresh("worker-empty");
     // The debug worker discards the same detection that a normal scan reports below.
@@ -115,6 +148,7 @@ fn worker_claims_cannot_make_a_flagged_archive_clean() {
         fs::write(&file, &sample).unwrap();
         let result = scan(&file, true);
         assert!(result.flagged.is_empty(), "{fault}: {}", result.text);
+        assert_eq!(result.verdict(&file), "not fully checked", "{fault}: {}", result.text);
         assert!(result.unchecked(&file), "{fault}: {}", result.text);
         assert_eq!(result.code, 3, "{fault}: {}", result.text);
         assert!(result.text.contains("parser-worker coverage could not be independently verified"), "{}", result.text);
@@ -380,7 +414,7 @@ fn a_failing_parser_worker_leaves_the_file_not_fully_checked() {
     for fault in faults {
         let file = dir.join(format!("fangscan-worker-{fault}.zip"));
         assert!(scan.unchecked(&file), "{fault}: not reported as not fully checked:\n{}", scan.text);
-        assert_eq!(scan.verdict(&file), "clean", "{fault}: {}", scan.text);
+        assert_eq!(scan.verdict(&file), "not fully checked", "{fault}: {}", scan.text);
     }
     assert_eq!(scan.verdict(&dir.join("zz-after.zip")), "LIKELY MALWARE", "{}", scan.text);
     assert!(scan.text.contains("wrong request number"), "{}", scan.text);
@@ -398,7 +432,7 @@ fn without_java_javascript_is_reported_as_not_fully_checked() {
     fs::write(&script, dropper()).unwrap();
     let scan = scan(&dir, false);
     // Statically it only shows light signs, so it is not flagged; but it must not pass as checked either.
-    if scan.verdict(&script) == "clean" {
+    if !scan.flagged.contains_key(&script.display().to_string()) {
         assert!(scan.unchecked(&script), "{}", scan.text);
         assert_eq!(scan.code, 3, "nothing flagged, not everything checked: {}", scan.text);
     }
