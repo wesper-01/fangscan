@@ -8,7 +8,7 @@
 //! is reported as not fully checked, and the next file gets a new worker. The answer is not trusted: its size, its shape
 //! and every value in it are checked, scores are recomputed, and labels must be ones fangscan itself uses.
 //!
-//! Protocol, version 1, one JSON object per line, UTF-8:
+//! Each line starts with a decimal request number and a tab, followed by one UTF-8 JSON object (version 1):
 //!   request: {"v":1,"path":"...","sandbox":true,"unpack":true,"big":false,"asked":false}
 //!   answer:  {"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{"path":"...","inside":"...","reasons":[[3,"why","T1027"]],
 //!            "evidence":[],"chain":[["step","line"]],"triggers":[],"indicators":[],"network":[],"touched":[],"unchecked":[]}]}
@@ -21,7 +21,7 @@
 
 use super::*;
 use std::io::{BufRead, BufReader};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 
 const VERSION: u64 = 1;
 /// The longest request line the worker reads: a path and a few flags.
@@ -73,9 +73,14 @@ pub fn serve() {
             Ok(n) if n > 0 && n <= MAX_REQUEST && line.ends_with('\n') => {}
             _ => return, // the scanner closed the pipe, or sent something no scanner sends
         }
-        let Some(request) = Request::read(&line) else { return };
+        let Some((id, body)) = line.split_once('\t') else { return };
+        let Ok(id) = id.parse::<u64>() else { return };
+        let Some(request) = Request::read(body) else { return };
         let answer = answer(&request);
-        if writeln!(out, "{answer}").and_then(|_| out.flush()).is_err() {
+        // Simulate an otherwise valid response left over from a previous request.
+        #[cfg(debug_assertions)]
+        let id = if request.path.file_stem() == Some(OsStr::new("fangscan-worker-stale")) { id.wrapping_sub(1) } else { id };
+        if writeln!(out, "{id}\t{answer}").and_then(|_| out.flush()).is_err() {
             return;
         }
     }
@@ -170,7 +175,7 @@ fn fault(path: &Path) -> Option<String> {
         "label" => {
             Some(format!(r#"{{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[{{"path":{},"touched":["made up"]}}]}}"#, json_str(&path.display().to_string())))
         }
-        "clean" => Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#.into()),
+        "clean" | "stale" => Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#.into()),
         "complete" => {
             Some(r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[],"complete":true,"stages":{"archive":true,"documents":true,"members":true}}"#.into())
         }
@@ -224,12 +229,11 @@ fn finding(f: &Finding) -> String {
 /// The scanner's side of one worker process.
 pub struct Worker {
     run: contain::Contained,
-    input: File,
+    sequence: u64,
+    requests: SyncSender<String>,
     answers: Receiver<Result<String, &'static str>>,
     _scratch: TempDir, // last, so it is removed after the worker is gone
 }
-
-use std::fs::File;
 
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -244,17 +248,25 @@ impl Worker {
         let exe = env::current_exe()?;
         let scratch = TempDir(contain::worker_folder()?);
         let mut run = contain::spawn_worker(&exe, &[OsStr::new("--worker"), scratch.0.as_os_str()], MEMORY, CPU)?;
-        let input = run.stdin.take().ok_or_else(|| std::io::Error::other("no pipe to the worker"))?;
+        let mut input = run.stdin.take().ok_or_else(|| std::io::Error::other("no pipe to the worker"))?;
         let output = run.stdout.take().ok_or_else(|| std::io::Error::other("no pipe from the worker"))?;
-        let (send, answers) = mpsc::channel();
-        // Read on a thread of its own, so a worker that hangs can be timed out.
+        // One request at a time. A worker flooding stdout cannot queue replies in the scanner.
+        // Keep both pipe operations off the scan thread: a worker may stop reading stdin too.
+        let (requests, pending) = mpsc::sync_channel::<String>(1);
+        let (send, answers) = mpsc::sync_channel(0);
         thread::spawn(move || {
             let mut output = BufReader::new(output);
-            loop {
+            for request in pending {
+                if writeln!(input, "{request}").and_then(|_| input.flush()).is_err() {
+                    return;
+                }
                 let mut line = String::new();
                 let answer = match (&mut output).take(MAX_ANSWER as u64 + 1).read_line(&mut line) {
                     Ok(0) => return,
                     Ok(_) if line.len() > MAX_ANSWER || !line.ends_with('\n') => Err("sent an answer that is too long"),
+                    // The scanner hasn't sent another request. Any bytes already buffered
+                    // after the newline cannot belong to a subsequent inspection.
+                    Ok(_) if !output.buffer().is_empty() => Err("sent unsolicited data after the answer"),
                     Ok(_) => Ok(line),
                     Err(_) => Err("sent an answer that is not text"),
                 };
@@ -264,7 +276,7 @@ impl Worker {
                 }
             }
         });
-        Ok(Worker { run, input, answers, _scratch: scratch })
+        Ok(Worker { run, sequence: 0, requests, answers, _scratch: scratch })
     }
 }
 
@@ -308,16 +320,32 @@ fn ask(worker: &mut Option<Worker>, request: &Request) -> Result<Answer, String>
         *worker = Some(Worker::start().map_err(|e| format!("could not be started ({e})"))?);
     }
     let w = worker.as_mut().ok_or("could not be started")?;
-    writeln!(w.input, "{line}").and_then(|_| w.input.flush()).map_err(|_| "stopped (it crashed or hit its memory limit)")?;
+    w.sequence += 1;
+    let request_line = format!("{}\t{line}", w.sequence);
+    if request_line.len() >= MAX_REQUEST {
+        return Err("could not take a request that long".into());
+    }
+    w.requests.try_send(request_line).map_err(|_| "could not take a request")?;
     let line = match w.answers.recv_timeout(timeout()) {
         Ok(answer) => answer?,
         Err(RecvTimeoutError::Timeout) => return Err(format!("took longer than {} s and was stopped", timeout().as_secs())),
         Err(RecvTimeoutError::Disconnected) => {
-            let code = w.run.wait().map_or(String::new(), |c| format!(", exit code {c:#x}"));
+            // A closed pipe does not imply process exit. Drop kills the job before waiting.
+            let code = w.run.try_wait().ok().flatten().map_or(String::new(), |c| format!(", exit code {c:#x}"));
             return Err(format!("stopped (it crashed or hit a limit{code})"));
         }
     };
-    Answer::read(&line, &request.path).map_err(|e| format!("sent an answer that was refused ({e})"))
+    reply(&line, w.sequence, &request.path).map_err(|e| format!("sent an answer that was refused ({e})"))
+}
+
+// Empty replies have no finding path to check. The number catches stale replies, but a
+// compromised worker can echo it too, so matching it never establishes coverage.
+fn reply(line: &str, expected: u64, path: &Path) -> Result<Answer, String> {
+    let (number, body) = line.split_once('\t').ok_or("missing request number")?;
+    if number != expected.to_string() {
+        return Err("wrong request number".into());
+    }
+    Answer::read(body, path)
 }
 
 fn timeout() -> Duration {
@@ -578,6 +606,16 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_empty_reply_cannot_answer_the_next_request() {
+        let path = Path::new("second.zip");
+        let body = r#"{"v":1,"bytes":0,"runs":0,"peak":0,"findings":[]}"#;
+        assert!(reply(&format!("2\t{body}\n"), 2, path).is_ok());
+        for wrong in ["1\t", "3\t", "02\t", "", "invalid\t"] {
+            assert!(reply(&format!("{wrong}{body}\n"), 2, path).is_err());
+        }
+    }
 
     #[test]
     fn findings_survive_the_trip_unchanged() {

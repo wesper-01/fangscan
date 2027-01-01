@@ -67,6 +67,10 @@ const INFINITE: u32 = u32::MAX;
 const PROCESS_TIME: u32 = 0x2;
 const ACTIVE_PROCESS: u32 = 0x8;
 const PROCESS_MEMORY: u32 = 0x100;
+const JOB_MEMORY: u32 = 0x200;
+// Up to ten nested archive levels can each hold a tar process open while one JVM runs.
+const WORKER_PROCESSES: u32 = 12;
+const WORKER_JOB_MEMORY: usize = 3 << 30;
 const DIE_ON_UNHANDLED_EXCEPTION: u32 = 0x400;
 const KILL_ON_JOB_CLOSE: u32 = 0x2000;
 #[cfg(test)]
@@ -326,8 +330,8 @@ unsafe fn allows(dacl: *mut c_void, sid: *mut c_void, folder: bool) -> bool {
 }
 
 /// Starts `program` with `args` in the sandbox's AppContainer and a new job with the limits above, or not at all.
-/// Its working folder is the container's folder; its environment holds only SystemRoot, and LOCALAPPDATA, TEMP and TMP
-/// set to that folder (Windows refuses to start an AppContainer process without LOCALAPPDATA).
+/// Its working folder is the container's folder. Its environment contains a short PATH, SystemRoot,
+/// and LOCALAPPDATA, TEMP and TMP set to that folder (Windows requires LOCALAPPDATA).
 pub fn spawn(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration) -> io::Result<Contained> {
     start(program, args, memory, cpu, Some(profile()?))
 }
@@ -350,25 +354,55 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
         line.push(b' ' as u16);
     }
     line.push(0);
-    let temp = container.map_or(OsStr::new(""), |p| p.folder.as_os_str());
+    // A scanner started from a shell or build agent may have unrelated credentials in its
+    // environment. Build both child environments from an allowlist before the first instruction.
+    let local = match container {
+        Some(profile) => profile.folder.clone(),
+        None => std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or_else(|| io::Error::other("missing worker settings folder"))?,
+    };
     let mut environment = Vec::new();
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let system = Path::new(&root).join("System32");
     // Java's launcher and its DLL dependencies need a search path. Keep it to the executable's own directory and
     // Windows system binaries; never inherit the caller's PATH into the sandbox.
-    let path = match program.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    // A debug worker can run scripts from archives using the same JDK as the parent. Release
+    // builds use the packaged JVM by absolute path and need only System32 for tar.exe.
+    let java = if container.is_none() { crate::dev_sandbox().map(|(java, _)| java) } else { None };
+    let executable = if container.is_some() { Some(program) } else { java.as_deref() };
+    let path = match executable.and_then(Path::parent).filter(|parent| !parent.as_os_str().is_empty()) {
         Some(parent) => std::env::join_paths([parent, system.as_path()]),
         None => std::env::join_paths([system.as_path()]),
     }
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    for (key, value) in [("LOCALAPPDATA", temp), ("PATH", path.as_os_str()), ("SystemRoot", root.as_os_str()), ("TEMP", temp), ("TMP", temp)] {
+    let mut add = |key: &str, value: &OsStr| {
         environment.extend(OsStr::new(key).encode_wide());
         environment.push(b'=' as u16);
         environment.extend(value.encode_wide());
         environment.push(0);
+    };
+    if container.is_none()
+        && let Some(password) = std::env::var_os("FANGSCAN_PASSWORD")
+    {
+        add("FANGSCAN_PASSWORD", &password);
+    }
+    add("LOCALAPPDATA", local.as_os_str());
+    add("PATH", &path);
+    add("SystemRoot", &root);
+    if let Some(profile) = container {
+        add("TEMP", profile.folder.as_os_str());
+        add("TMP", profile.folder.as_os_str());
+    }
+    // The debug-only write probe must actually attempt a write to the user's home.
+    #[cfg(debug_assertions)]
+    if container.is_none()
+        && let Some(home) = std::env::var_os("USERPROFILE")
+    {
+        add("USERPROFILE", &home);
     }
     environment.push(0);
-    let folder = wide(temp);
+    // Relative scan paths still resolve against the scanner's folder. worker::serve sets
+    // TEMP and TMP to the worker's own scratch directory before processing any requests.
+    let folder = container.map(|profile| wide(profile.folder.as_os_str()));
 
     // The child's ends of its pipes are the only handles it inherits: the handle list names them, and nothing else
     // fangscan opens is inheritable (std opens everything non-inheritable).
@@ -418,8 +452,8 @@ fn start(program: &Path, args: &[&OsStr], memory: usize, cpu: Duration, containe
     let mut info = ProcessInformation::default();
     let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS;
     // SAFETY: every pointer is valid and NUL-terminated where required; `line` is writable, as CreateProcessW needs.
-    // The worker keeps fangscan's own environment and folder (it needs FANGSCAN_PASSWORD, %LOCALAPPDATA% and %TEMP%).
-    let (environment, folder) = if container.is_some() { (environment.as_ptr().cast(), folder.as_ptr()) } else { (null(), null()) };
+    let environment = environment.as_ptr().cast();
+    let folder = folder.as_ref().map_or(null(), |dir| dir.as_ptr());
     let created = match container {
         Some(_) => unsafe { CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 1, flags, environment, folder, &raw const startup.info, &mut info) },
         None => {
@@ -610,10 +644,15 @@ fn job(memory: usize, cpu: Duration, one: bool) -> io::Result<Handle> {
         return Err(failed("CreateJobObjectW"));
     }
     let mut limits = ExtendedLimits::default();
-    limits.basic.flags = PROCESS_TIME | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE | if one { ACTIVE_PROCESS } else { 0 };
+    limits.basic.flags = PROCESS_TIME | PROCESS_MEMORY | ACTIVE_PROCESS | DIE_ON_UNHANDLED_EXCEPTION | KILL_ON_JOB_CLOSE;
     limits.basic.process_time = (cpu.as_nanos() / 100) as i64;
-    limits.basic.active_processes = 1;
+    limits.basic.active_processes = if one { 1 } else { WORKER_PROCESSES };
     limits.process_memory = memory;
+    if !one {
+        // Per-process limits alone multiply with every child. Include nested jobs in the worker's budget.
+        limits.basic.flags |= JOB_MEMORY;
+        limits.job_memory = WORKER_JOB_MEMORY;
+    }
     let ui = ALL_UI;
     // SAFETY: each pointer is to the struct its class asks for, and lives for the call.
     let set = unsafe {
@@ -1010,6 +1049,29 @@ mod tests {
         drop(run.stdin.take());
         std::io::copy(&mut run.stdout.take().unwrap(), &mut std::io::sink()).unwrap();
         run.wait().unwrap()
+    }
+
+    #[test]
+    fn worker_starts_without_the_callers_shell_environment() {
+        // Cargo sets this in the test runner. Check for its presence without printing any values.
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        assert_eq!(as_worker("cmd.exe", &["/d", "/c", "if defined CARGO_MANIFEST_DIR exit 1"]), 0);
+        assert_eq!(as_worker("cmd.exe", &["/d", "/c", "if not defined LOCALAPPDATA exit 1"]), 0);
+    }
+
+    #[test]
+    fn worker_job_bounds_the_whole_process_tree() {
+        let cmd = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("cmd.exe");
+        let run = spawn_worker(&cmd, &[OsStr::new("/d"), OsStr::new("/k")], 256 << 20, Duration::from_secs(20)).unwrap();
+        let mut limits = ExtendedLimits::default();
+        // SAFETY: the open job handle and the class 9 output buffer live throughout the query.
+        let ok = unsafe { QueryInformationJobObject(run.job.0, EXTENDED_LIMITS, (&raw mut limits).cast(), size_of::<ExtendedLimits>() as u32, null_mut()) };
+        assert_ne!(ok, 0);
+        let required = ACTIVE_PROCESS | PROCESS_MEMORY | JOB_MEMORY | KILL_ON_JOB_CLOSE;
+        assert_eq!(limits.basic.flags & required, required);
+        assert_eq!(limits.basic.active_processes, 12);
+        assert_eq!(limits.process_memory, 256 << 20);
+        assert_eq!(limits.job_memory, 3 << 30);
     }
 
     #[test]

@@ -498,7 +498,14 @@ impl Archive {
     fn run_tar(&self, used: &[usize], copy: &Path, time: Duration, each: &mut dyn FnMut(usize, &[u8]) -> bool) {
         let Ok(copy) = File::open(copy) else { return };
         let tar = std::env::var_os("SystemRoot").map_or("C:\\Windows".into(), std::path::PathBuf::from).join("System32").join("tar.exe");
-        let started = Command::new(tar).args(["-xOf", "-"]).creation_flags(NO_WINDOW).stdin(copy).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+        let started = Command::new(tar)
+            .args(["-xOf", "-"])
+            .env_remove("FANGSCAN_PASSWORD") // tar reads an already decrypted copy
+            .creation_flags(NO_WINDOW)
+            .stdin(copy)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
         let Ok(mut child) = started else { return };
         let mut from = child.stdout.take().unwrap();
         let (child, done) = (Mutex::new(child), AtomicBool::new(false));
